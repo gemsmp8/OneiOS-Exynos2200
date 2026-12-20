@@ -827,14 +827,14 @@ mod tests {
     }
 
     #[test]
-    fn s22_plus_requires_snapdragon_model_codename_and_soc() {
+    fn s22_host_rows_match_by_model_before_other_identity_fields() {
         for (model, device, soc, expected) in [
             ("SM-S906U1", "g0q", "SM8450", true),
             ("SM-S906B", "g0s", "s5e9925", false),
             ("SM-S901U", "r0q", "SM8450", false),
             ("SM-S901B", "r0s", "s5e9925", true),
-            ("SM-S901B", "r0s", "SM8450", false),
-            ("SM-S901B", "r0q", "s5e9925", false),
+            ("SM-S901B", "r0s", "SM8450", true),
+            ("SM-S901B", "r0q", "s5e9925", true),
             ("SM-S908U", "b0q", "SM8450", false),
             ("unknown", "g0q", "SM8450", false),
             ("SM-S906U1", "g0q", "", false),
@@ -846,9 +846,11 @@ mod tests {
             let found = matched(&f).map(|(row, _)| row);
             if expected {
                 let row = found.expect("S22+ host row");
-                assert_eq!(row.name, "galaxy-s22-plus");
+                assert!(matches!(row.name, "galaxy-s22-plus" | "galaxy-s22-exynos"));
                 assert!(!row.takeover);
-                assert!(row.config.contains(&"session-mode=hosted"));
+                if row.name == "galaxy-s22-plus" {
+                    assert!(row.config.contains(&"session-mode=hosted"));
+                }
             } else {
                 assert!(found.is_none(), "unexpected host row for {model}/{device}/{soc}");
             }

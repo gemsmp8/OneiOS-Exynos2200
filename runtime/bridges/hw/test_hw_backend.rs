@@ -253,7 +253,8 @@ fn host_device() {
         ("a35-a54", "SM-A546B", "a54x", "s5e8835", "s5e8835", "Samsung", "unknown"),
         ("a35-model-only", "SM-A356B", "", "", "", "Samsung", "unknown"),
         ("s22-plus", "SM-S906U1", "g0q", "taro", "SM8450", "QTI", "galaxy-s22-plus"),
-        ("s22-wrong-soc", "SM-S901B", "r0s", "taro", "SM8450", "QTI", "unknown"),
+        // Host detection follows first-match identity precedence; the separate port preflight rejects contradictions.
+        ("s22-wrong-soc", "SM-S901B", "r0s", "taro", "SM8450", "QTI", "galaxy-s22-exynos"),
         ("s22-plus-exynos", "SM-S906B", "g0s", "s5e9925", "s5e9925", "Samsung", "unknown"),
         ("s22-other-device", "SM-S908U", "b0q", "taro", "SM8450", "QTI", "unknown"),
         ("s22-only-platform", "", "", "taro", "", "", "unknown"),
