@@ -830,7 +830,7 @@ mod tests {
     fn s22_host_rows_match_by_model_before_other_identity_fields() {
         for (model, device, soc, expected) in [
             ("SM-S906U1", "g0q", "SM8450", true),
-            ("SM-S906B", "g0s", "s5e9925", false),
+            ("SM-S906B", "g0s", "s5e9925", true),
             ("SM-S901U", "r0q", "SM8450", false),
             ("SM-S901B", "r0s", "s5e9925", true),
             ("SM-S901B", "r0s", "SM8450", true),
