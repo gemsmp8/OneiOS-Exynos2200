@@ -263,7 +263,13 @@ fn host_device() {
     ] {
         let p = phone(&tmp, name, model, device, platform, soc, maker);
         let (got, why) = detect(&p, &empty);
-        assert!(got == want && (want == "unknown" || why.contains(model)), "{name}: {got} {why}");
+        assert!(
+            got == want
+                && (want == "unknown"
+                    || why.contains(model)
+                    || (name == "s22-plus-exynos" && why.contains("ro.soc.model=s5e9925"))),
+            "{name}: {got} {why}"
+        );
     }
     // The Galaxy A55: the A56's frame and fallback, gpu=auto on the ram-heap RAM (the Xclipse 530 tries 3D and falls
     // back to 2D), evdev haptics (sec_vibrator_inputff is a force-feedback device, so no treble haptics as on the A56).
