@@ -1,0 +1,87 @@
+# Focused validation for the Galaxy S22 Exynos host integration. This builds the
+# Rust host/runtime crates and a debug APK; no guest firmware or device boot is used.
+name: Exynos 2200 port validation
+on:
+  push:
+    branches: [port/exynos2200-s22]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: exynos2200-port-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore executable bits
+        run: git grep -zIl -e '^#!' | xargs -0 -r chmod +x
+      - name: Rust runtime and phone identity tests
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path runtime/Cargo.toml --workspace
+          cargo test --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-phone host
+      - name: Exynos identity preflight and registry validation
+        run: |
+          set -euo pipefail
+          sh scripts/port/test-verify-host.sh
+          python3 -m json.tool devices.json >/dev/null
+          git diff --check
+      - name: Checkout the OneOS app submodule at its configured branch
+        run: git submodule update --init --remote app
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+      - name: Install Android SDK 37 dependencies
+        run: |
+          set -euo pipefail
+          if [ ! -d "$ANDROID_HOME/platforms/android-37.0" ] || [ ! -d "$ANDROID_HOME/build-tools/37.0.0" ]; then
+            sdkmanager=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -n 1)
+            yes | "$sdkmanager" --licenses >/dev/null || true
+            "$sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
+          fi
+      - name: Configure OneOS package credentials
+        env:
+          GH_PACKAGES_USER: ${{ secrets.GH_PACKAGES_USER }}
+          GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+        run: |
+          if [ -z "$GH_PACKAGES_USER" ] || [ -z "$GH_PACKAGES_TOKEN" ]; then
+            echo '::error::OneOS depends on tribalfs GitHub Packages. Configure GH_PACKAGES_USER and GH_PACKAGES_TOKEN (read:packages) repository secrets.'
+            exit 1
+          fi
+          echo '::add-mask::'"$GH_PACKAGES_TOKEN"
+          {
+            echo "GH_PACKAGES_USER=$GH_PACKAGES_USER"
+            echo "GH_PACKAGES_TOKEN=$GH_PACKAGES_TOKEN"
+          } >> "$GITHUB_ENV"
+      - name: Build OneOS guest manager
+        run: app/scripts/build-guest-manager.sh --debug
+      - name: Build and test full debug APK
+        working-directory: app/app-android
+        run: ./gradlew --no-daemon --stacktrace test assembleFullDebug
+      - name: Verify APK and checksum
+        run: |
+          set -euo pipefail
+          apk=app/app-android/app/build/outputs/apk/full/debug/app-full-debug.apk
+          test -s "$apk"
+          mkdir -p out/exynos2200
+          cp "$apk" out/exynos2200/OneOS-exynos2200-debug.apk
+          (cd out/exynos2200 && sha256sum OneOS-exynos2200-debug.apk > OneOS-exynos2200-debug.apk.sha256)
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging out/exynos2200/OneOS-exynos2200-debug.apk | head -n 1
+          .github/scripts/check-apk.sh out/exynos2200/OneOS-exynos2200-debug.apk app/app-android/packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: oneos-exynos2200-debug-apk
+          path: |
+            out/exynos2200/*.apk
+            out/exynos2200/*.sha256
+          if-no-files-found: warn
+          retention-days: 14
