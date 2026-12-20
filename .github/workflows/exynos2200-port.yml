@@ -49,20 +49,15 @@ jobs:
           fi
       - name: Configure OneOS package credentials
         env:
-          GH_PACKAGES_USER: ${{ secrets.GH_PACKAGES_USER }}
-          GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-        run: |
-          if [ -z "$GH_PACKAGES_USER" ] || [ -z "$GH_PACKAGES_TOKEN" ]; then
-            echo '::error::OneOS depends on tribalfs GitHub Packages. Configure GH_PACKAGES_USER and GH_PACKAGES_TOKEN (read:packages) repository secrets.'
-            exit 1
-          fi
-          echo '::add-mask::'"$GH_PACKAGES_TOKEN"
-          {
-            echo "GH_PACKAGES_USER=$GH_PACKAGES_USER"
-            echo "GH_PACKAGES_TOKEN=$GH_PACKAGES_TOKEN"
-          } >> "$GITHUB_ENV"
+          RUN_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SECRET_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+          SECRET_USER: ${{ secrets.GH_PACKAGES_USER }}
+        run: .github/scripts/packages-token.sh
       - name: Build OneOS guest manager
-        run: app/scripts/build-guest-manager.sh --debug
+        run: |
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cp .github/scripts/gradle-central.gradle "$GRADLE_USER_HOME/init.d/"
+          app/scripts/build-guest-manager.sh --debug
       - name: Build and test full debug APK
         working-directory: app/app-android
         run: ./gradlew --no-daemon --stacktrace test assembleFullDebug
