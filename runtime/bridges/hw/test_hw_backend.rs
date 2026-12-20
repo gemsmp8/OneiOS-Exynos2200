@@ -180,11 +180,12 @@ fn host_device() {
             && s25u.takeover
     );
     assert!(host_find("GALAXY-S22-EXYNOS").is_some());
-    assert!(std::ptr::eq(host_find("GALAXY-A56").unwrap(), &t[7]) && host_find("pixel").is_none());
-    assert!(std::ptr::eq(host_find("GALAXY-A55").unwrap(), &t[8]));
-    assert!(std::ptr::eq(host_find("XIAOMI-MI-A3").unwrap(), &t[9]));
-    assert!(std::ptr::eq(host_find("GALAXY-FLIP6").unwrap(), &t[10]));
-    assert!(std::ptr::eq(host_find("GALAXY-S23").unwrap(), &t[11]) && host_find("pixel").is_none());
+    assert_eq!(host_find("GALAXY-A56").unwrap().name, "galaxy-a56");
+    assert_eq!(host_find("GALAXY-A55").unwrap().name, "galaxy-a55");
+    assert_eq!(host_find("XIAOMI-MI-A3").unwrap().name, "xiaomi-mi-a3");
+    assert_eq!(host_find("GALAXY-FLIP6").unwrap().name, "galaxy-flip6");
+    assert_eq!(host_find("GALAXY-S23").unwrap().name, "galaxy-s23");
+    assert!(host_find("pixel").is_none());
     assert_eq!(
         host_names(),
         "galaxy-s24-ultra, galaxy-s25-ultra, galaxy-s25, galaxy-s25-plus, galaxy-s26-ultra, galaxy-s26, galaxy-s26-exynos, galaxy-s22-exynos, galaxy-a56, galaxy-a55, xiaomi-mi-a3, galaxy-flip6, galaxy-s23, galaxy-s22-plus, galaxy-a35, galaxy-s23-plus, galaxy-s23-ultra, galaxy-flip5, galaxy-flip7, galaxy-fold5, galaxy-fold6, galaxy-fold7"
@@ -373,7 +374,7 @@ fn host_device() {
     // Forced and off: a name wins over what the phone says; none reads nothing; a bad name is refused.
     let p = phone(&tmp, "s24u", "SM-S928B", "e3q", "pineapple", "SM8650", "QTI");
     let (e, f, why) = host_choose("galaxy-a56", &p, &empty).unwrap();
-    assert!(e == Some(&t[7]) && why == "host-device=galaxy-a56 (forced)" && f.model == "SM-S928B");
+    assert!(e == host_find("galaxy-a56") && why == "host-device=galaxy-a56 (forced)" && f.model == "SM-S928B");
     let (e, f, why) = host_choose("none", &p, &empty).unwrap();
     assert!(e.is_none() && why == "host-device=none: detection off" && !f.props);
     assert!(host_choose("pixel", &p, &empty).unwrap_err().contains("host-device=pixel is not a known phone"));
