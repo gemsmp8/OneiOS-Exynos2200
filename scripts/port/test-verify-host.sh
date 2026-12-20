@@ -63,6 +63,10 @@ phone SM-S911B dm2q SM8550 kalama kgsl;    expect 2 "device=dm2q (expected dm1q)
 phone SM-S911B dm1q SM8650 kalama kgsl;    expect 2 "soc=SM8650 (expected SM8550)" "an S23 model on an SM8650 is refused"
 # The Galaxy S22+ (docs/s22.md): SM-S906, g0q, SM8450, taro; kernel 5.10, no udmabuf.
 phone SM-S906U1 g0q SM8450 taro kgsl;      expect 0 "profile ok (s22-plus)" "the Galaxy S22+ (SM-S906U1) passes"
+phone SM-S901B r0s s5e9925 s5e9925 amdgpu; expect 0 "profile ok (s22-exynos)" "the Galaxy S22 Exynos passes with optional DRM node"
+grep -qF "drm driver: sgpu" "$T/out" || fail "the S22 Exynos DRM driver line"
+phone SM-S901B r0s SM8450 taro kgsl;       expect 2 "expected s5e9925" "an S22 Exynos model on Snapdragon SoC is refused"
+phone SM-S901B r0q s5e9925 s5e9925 amdgpu; expect 2 "expected r0s" "an S22 Exynos model with Snapdragon codename is refused"
 phone SM-S906B g0s s5e9925 s5e9925 kgsl;  expect 2 "expected SM8450" "the Exynos Galaxy S22+ is refused"
 phone SM-S906U1 g1q SM8450 taro kgsl;      expect 2 "device=g1q (expected g0q)" "an S22+ model with another codename is refused"
 phone SM-S906U1 g0q SM8550 taro kgsl;      expect 2 "soc=SM8550 (expected SM8450)" "an S22+ model on an SM8550 is refused"

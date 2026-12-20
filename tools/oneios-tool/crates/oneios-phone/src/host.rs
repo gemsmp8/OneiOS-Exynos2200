@@ -242,6 +242,17 @@ pub const TABLE: &[HostDevice] = &[
         takeover: false,
     },
     HostDevice {
+        name: "galaxy-s22-exynos",
+        label: "Galaxy S22 (SM-S901B, Exynos 2200)",
+        models: &["SM-S901B"],
+        devices: &["r0s"],
+        socs: &["s5e9925"],
+        platforms: &["s5e9925"],
+        config: &["gpu=2d", "panel-fallback=1080x2340@120", "hw-backend-fallback=1"],
+        env: &[],
+        takeover: false,
+    },
+    HostDevice {
         name: "galaxy-a56",
         label: "Galaxy A56 (SM-A566, Exynos 1580)",
         models: &["SM-A566"],
@@ -724,6 +735,8 @@ mod tests {
         assert_eq!(name(&facts("SM-S942U", "m1q", "canoe", "SM8850")), "galaxy-s26");
         assert_eq!(name(&facts("SM-S942B", "m1s", "s5e9965", "s5e9965")), "galaxy-s26-exynos");
         assert_eq!(name(&facts("", "m1s", "", "")), "galaxy-s26-exynos");
+        assert_eq!(name(&facts("SM-S901B", "r0s", "s5e9925", "s5e9925")), "galaxy-s22-exynos");
+        assert_eq!(name(&facts("", "r0s", "", "")), "galaxy-s22-exynos");
         assert_eq!(name(&facts("SM-A566E", "a56x", "s5e8855", "s5e8855")), "galaxy-a56");
         assert_eq!(name(&facts("SM-A556B", "a55x", "s5e8845", "s5e8845")), "galaxy-a55");
         assert_eq!(name(&facts("SM-A556E", "a55x", "s5e8845", "s5e8845")), "galaxy-a55");
@@ -819,6 +832,9 @@ mod tests {
             ("SM-S906U1", "g0q", "SM8450", true),
             ("SM-S906B", "g0s", "s5e9925", false),
             ("SM-S901U", "r0q", "SM8450", false),
+            ("SM-S901B", "r0s", "s5e9925", true),
+            ("SM-S901B", "r0s", "SM8450", false),
+            ("SM-S901B", "r0q", "s5e9925", false),
             ("SM-S908U", "b0q", "SM8450", false),
             ("unknown", "g0q", "SM8450", false),
             ("SM-S906U1", "g0q", "", false),

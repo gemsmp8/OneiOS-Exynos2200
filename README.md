@@ -100,6 +100,7 @@ Check the **model number and chipset**, not just the phone name. A device profil
 | [Galaxy S23](docs/s23.md) (`SM-S911B`) | 27 target | Profile only (`SM-S911`, SM8550 / Adreno 740). No hardware boot confirmed; Metal acceleration via Turnip/KGSL targeted. |
 | Galaxy S23+ / S23 Ultra (`SM-S916*`, `SM-S918*`, SM8550) | 27 target | Experimental profile only (Adreno 740, `hw-backend-haptics=treble`). No hardware boot confirmed. |
 | [Galaxy S22+ (Snapdragon)](docs/s22.md) (`SM-S906*` / `g0q` / `SM8450`) | 27 target | Experimental hosted-only profile. No hardware boot confirmed; Exynos not covered. |
+| [Galaxy S22 (Exynos)](docs/s22-exynos.md) (`SM-S901B` / `r0s` / `s5e9925`) | 27 target | Experimental hosted-only profile; forced 2D pending Xclipse 920 validation. No device boot confirmed. |
 | [Galaxy Z Flip6](docs/flip6.md) (`SM-F741B`) | 27 target | Profile only. Main screen targeted; no confirmed boot or cover-screen support. |
 | Galaxy Z Flip5 / Flip7 (`SM-F731*`, `SM-F766*`) | 27 target | Experimental profile only (main screen targeted; cover-screen / foldable iPhone Duo IPSW support planned). |
 | Galaxy Z Fold5 / Fold6 / Fold7 (`SM-F946*`, `SM-F956*`, `SM-F966*`) | 27 target | Experimental profile only (inner unfolded panel targeted; dual-display / future foldable iPhone Duo IPSW support planned). |

@@ -449,6 +449,20 @@ static TABLE: [HostDevice; 21] = [
         env: &["ONEIOS_CPU_FAST_FIRST=1"],
         takeover: false,
     },
+    // Galaxy S22 (SM-S901B, r0s, Exynos 2200 / s5e9925). The OneiOS phone model
+    // table recognizes this identity; no S22 Exynos live host probe is in this tree.
+    // Keep hosted XNU, 2D scanout and conservative shared bridge defaults until verified.
+    HostDevice {
+        name: "galaxy-s22-exynos",
+        label: "Galaxy S22 (SM-S901B, Exynos 2200)",
+        models: &["SM-S901B"],
+        devices: &["r0s"],
+        socs: &["s5e9925"],
+        platforms: &["s5e9925"],
+        config: &["gpu=2d", "panel-fallback=1080x2340@120", "hw-backend-fallback=1"],
+        env: NONE,
+        takeover: false,
+    },
     // docs/a56.md, profiles/ios-*-a56.toml, docs/a56-oneos-fork.md. [F] SM-A566E, a56x, s5e8855 (the fork's gate:
     // ro.soc.model); platform s5e8855 [I]. gpu=auto (2026-11-24, docs/a56-gpu.md 2; gpu=2d before): no KGSL (Xclipse 540
     // on amdgpu, /dev/dri/renderD128), so xnuhost takes its amdgpu renderer (gpu3d_amdgpu.rs) only when the kernel's

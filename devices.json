@@ -302,6 +302,29 @@
     },
     {
       "devices": [
+        "r0s"
+      ],
+      "images": [
+        "24B156",
+        "24A446"
+      ],
+      "label": "Galaxy S22 (SM-S901B, Exynos 2200)",
+      "models": [
+        "SM-S901B"
+      ],
+      "name": "galaxy-s22-exynos",
+      "note": "Experimental hosted-only profile for iOS 27. GPU is forced to 2D pending Xclipse 920 Vulkan validation; no S22 Exynos device boot or peripheral testing has been confirmed.",
+      "platforms": [
+        "s5e9925"
+      ],
+      "socs": [
+        "s5e9925"
+      ],
+      "takeover": false,
+      "tested": false
+    },
+    {
+      "devices": [
         "a35x"
       ],
       "images": [

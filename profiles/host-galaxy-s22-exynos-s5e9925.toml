@@ -1,0 +1,52 @@
+# Host profile for the Samsung Galaxy S22 SM-S901B (r0s, Exynos 2200 / s5e9925).
+# This is a conservative record for OneiOS host detection, not an IPSW profile.
+# No device-side probe or iOS boot evidence is available in this repository.
+
+[host]
+name = "galaxy-s22-exynos"
+label = "Galaxy S22 (SM-S901B, Exynos 2200)"
+models = ["SM-S901B"]
+devices = ["r0s"]
+socs = ["s5e9925"]
+platforms = ["s5e9925"]
+takeover = false
+form = "bar"
+android_os = "Android 16 / One UI 8 (target; unverified on device)"
+root = "KernelSU (target; unverified on device)"
+
+[cpu]
+architecture = "ARM64"
+topology = "1x Cortex-X2 + 3x Cortex-A710 + 4x Cortex-A510 (SoC specification; verify on host)"
+
+[memory]
+ram = "8 GB (model specification; verify usable amount on host)"
+
+[gpu]
+chip_name = "AMD Xclipse 920 (RDNA 2-derived)"
+kgsl_device = "none (expected; verify on host)"
+dri_device = "[U] inspect /dev/dri/renderD* and driver UAPI on target firmware"
+backend = "2d"
+reason = "Xclipse 920 Vulkan/amdgpu path has not been validated; do not select Qualcomm KGSL or Turnip"
+
+[panel]
+fallback = "1080x2340@120"
+native_resolution = "1080x2340 (model specification; verify DRM modes)"
+refresh_hz = 120
+
+[input]
+touch = "[U] inspect evdev devices on target firmware"
+side_keys = "[U] inspect evdev devices; do not grab Android power/volume keys"
+
+[peripherals]
+audio = "[U]"
+wifi = "[U]"
+bluetooth = "[U]"
+battery = "[U]"
+sensors = "[U]"
+brightness = "[U]"
+thermal = "[U]"
+
+[switch]
+stage = "/data/local/tmp/oneios"
+session_abi = 1
+return = "Hosted session; keep Android running; do not enable takeover before device verification"
