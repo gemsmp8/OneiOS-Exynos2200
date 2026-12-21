@@ -5,9 +5,24 @@ This experimental host profile is for the Exynos SM-S901B only. OneiOS's phone m
 ## Current integration
 
 - Uses the existing iOS 27 image staging profiles (for example `profiles/ios-27.2.1-iPhone18,2.toml`). Those describe supported Apple guest firmware and are not Samsung host profiles.
-- Selects hosted XNU, which has broader non-Qualcomm host coverage than the native iKernel graphics path in this tree.
-- Defaults to the existing 1080×2340@120 display fallback and 2D rendering. Xclipse 920 acceleration is not established by the A55/A56 renderer work: driver identity, Vulkan extensions, dma-buf import behavior and the OneiOS Metal plug-in must be checked on the actual S22 firmware.
-- Leaves takeover disabled. Hosted XNU keeps Android running, but safe return and peripheral operation still need device testing.
+- Owner-provided rooted-device observations confirm SM-S901B / `r0s` / `s5e9925`, AMD Xclipse 920, SGPU `MarinerKMD_LSEV13` at `/sys/devices/platform/16e00000.sgpu`, `/dev/dri/renderD128` and `/dev/dri/renderD129`, `exynos-drm`, `/dev/dma_heap/system`, no `/dev/udmabuf`, and KernelSU root (`uid=0`). Vulkan extensions/features and memory imports were not measured.
+- Explicitly selects hosted XNU, `gpu=2d`, and `session-mode=hosted`; `takeover=false`. The 1080×2340@120 fallback remains because no panel modes were included in the observations.
+- Does not set `ram-heap=1` in the session profile. It changes guest RAM allocation even in a 2D session, and no S22 guest-memory run has validated its cost or limit. The setting is required by the existing SGPU renderer path on the A55, whose PRIME import faults on udmabuf. That A55-specific fault is not proof of the S22 KMD behavior.
+
+## Radeon/AMDGPU compatibility findings
+
+The upstream Radeon path is `runtime/xnuhost/src/gpu3d_amdgpu.rs`: raw DRM/amdgpu ioctls, PRIME import of guest RAM dma-bufs, GEM VA mapping, BO lists, command submission/fences, and the `OneiOSRadeonMetal` guest plug-in. It is not a Vulkan-to-Metal renderer. `gpu=auto` can select this path on an SGPU host only when a matching GPU plug-in is present and the start-time self-test passes.
+
+The path has two RAM export modes:
+
+- Default `ram-heap=0`: guest RAM is a sealed memfd exported through `/dev/udmabuf`. This device reports no `/dev/udmabuf`, so this mode cannot construct the renderer's guest-memory dma-bufs.
+- `ram-heap=1`: guest RAM comes from `/dev/dma_heap/system` in 4 MiB dma-buf chunks; imports map runs within each chunk. The A55 uses this because its SGPU calls `dma_buf->ops->get_flags` during PRIME import and udmabuf has no such callback (observed kernel fault on that A55). The S22 has the required system heap, but its SGPU `MarinerKMD_LSEV13` import path and allocator compatibility remain untested.
+
+The A55 result does not establish Xclipse 920 support. Its Xclipse 530 is reported as AMDGPU family XCLIPSE / GFX10.3 and has device ID `0x73a0`; no S22 DRM device ID, family, CU count, or GPU VA information is recorded here. The current Radeon Metal build scripts hard-code the bundle target `iPhone10,3 20F66` and require iOS 16.5 stubs; they do not produce the iOS 27 S22 image's `iPhone18,2 24B156` bundle. This is an exact packaging/guest-userland blocker even if SGPU UAPI and heap import pass. A self-test pass would establish basic SGPU UAPI/heap submission only, not Vulkan capability, Metal rendering, or UI correctness.
+
+The non-guest self-test exists as `gpuctl amdgpu NODE --heap`. It allocates temporary DMA-heap buffers, imports them, creates a DRM context/BO mappings, submits a short GFX NOP and waits up to two seconds, then tears the objects down. It does not start iOS or edit persistent Android settings, but it does submit work to the kernel GPU driver and could expose a KMD fault. Given the A55's observed SGPU import panic and the untested S22 KMD, it is not considered safe to run on the S22 until the S22 SGPU import implementation is checked. Do not invoke it yet on this device. A Vulkan info query, if available, is a separate capability query and does not prove that the renderer's dma-buf path works.
+
+If the S22 SGPU import path is cleared for testing, the first on-device GPU test should be explicit and use the heap, never udmabuf: `adb shell su -c '/data/local/tmp/oneios/runtime/bin/gpuctl amdgpu /dev/dri/renderD128 --heap'`. Capture `adb logcat -d -b all -v threadtime` and `adb shell su -c dmesg` immediately before and after. This test remains separate from the session profile; do not change `gpu=2d` or set `ram-heap=1` for the guest until the DMA-heap renderer path passes and the 24B156 plug-in exists.
 
 ## Probe before enabling hardware paths
 
@@ -17,7 +32,7 @@ The app's existing **Device Report** screen reads model, codename, SoC, Android/
 su -c 'sh /data/local/tmp/oneios/scripts/port/diagnose-exynos2200.sh'
 ```
 
-The report queries properties, memory, DRM node identity/modes, dma-buf/heap availability, optional `vulkaninfo --summary`, and Android display state. It does not stage firmware or start a guest. `vulkaninfo` is only run when already installed; a missing tool means Vulkan capability is unknown. Captured values must come from an SM-S901B device; the profile table alone is not device evidence.
+The report queries properties, SGPU sysfs/module version attributes when exposed, DRM node identity/modes, dma-buf/heap availability, optional `vulkaninfo --summary`, and Android display state. It does not stage firmware or start a guest. `vulkaninfo` is only run when already installed; a missing tool means Vulkan capability is unknown. Captured values must come from an SM-S901B device; the profile table alone is not device evidence.
 
 For a quick identity-only check:
 

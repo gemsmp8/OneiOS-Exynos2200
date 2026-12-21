@@ -180,6 +180,11 @@ fn host_device() {
             && s25u.takeover
     );
     assert!(host_find("GALAXY-S22-EXYNOS").is_some());
+    let s22_exynos = host_find("galaxy-s22-exynos").unwrap();
+    assert!(s22_exynos.config.contains(&"gpu=2d"));
+    assert!(s22_exynos.config.contains(&"session-mode=hosted"));
+    assert!(!s22_exynos.config.contains(&"ram-heap=1"), "guest RAM backend stays unchanged while GPU is 2D");
+    assert!(!s22_exynos.takeover);
     assert_eq!(host_find("GALAXY-A56").unwrap().name, "galaxy-a56");
     assert_eq!(host_find("GALAXY-A55").unwrap().name, "galaxy-a55");
     assert_eq!(host_find("XIAOMI-MI-A3").unwrap().name, "xiaomi-mi-a3");

@@ -449,9 +449,10 @@ static TABLE: [HostDevice; 22] = [
         env: &["ONEIOS_CPU_FAST_FIRST=1"],
         takeover: false,
     },
-    // Galaxy S22 (SM-S901B, r0s, Exynos 2200 / s5e9925). The OneiOS phone model
-    // table recognizes this identity; no S22 Exynos live host probe is in this tree.
-    // Keep hosted XNU, 2D scanout and conservative shared bridge defaults until verified.
+    // Galaxy S22 (SM-S901B, r0s, Exynos 2200 / s5e9925). Owner-provided rooted device observations identify Xclipse 920
+    // on sgpu (MarinerKMD_LSEV13), renderD128/renderD129, exynos-drm, /dev/dma_heap/system, and no /dev/udmabuf.
+    // The A55 sgpu's PRIME importer faults on udmabuf because it calls dma_buf->ops->get_flags without checking it;
+    // the S22's distinct KMD has not had either import path tested. Keep hosted XNU, 2D scanout, and no takeover.
     HostDevice {
         name: "galaxy-s22-exynos",
         label: "Galaxy S22 (SM-S901B, Exynos 2200)",
@@ -459,7 +460,7 @@ static TABLE: [HostDevice; 22] = [
         devices: &["r0s"],
         socs: &["s5e9925"],
         platforms: &["s5e9925"],
-        config: &["gpu=2d", "panel-fallback=1080x2340@120", "hw-backend-fallback=1"],
+        config: &["gpu=2d", "session-mode=hosted", "panel-fallback=1080x2340@120", "hw-backend-fallback=1"],
         env: NONE,
         takeover: false,
     },

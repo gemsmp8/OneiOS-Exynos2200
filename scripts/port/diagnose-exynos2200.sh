@@ -26,6 +26,17 @@ cat /proc/meminfo 2>/dev/null | sed -n '1,8p'
 if command -v df >/dev/null 2>&1; then df -h /data 2>/dev/null || true; fi
 
 section drm_and_gpu_identity
+sgpu=/sys/devices/platform/16e00000.sgpu
+if [ -e "$sgpu" ]; then
+  echo "sgpu_platform_path=$sgpu"
+  ls -la "$sgpu" 2>&1 | head -n 60
+  read_file "$sgpu/uevent"
+else
+  echo "sgpu_platform_path=$sgpu absent"
+fi
+read_file /sys/module/sgpu/version
+read_file /sys/module/sgpu/srcversion
+read_file /sys/module/sgpu/parameters/version
 if [ -d /dev/dri ]; then
   ls -l /dev/dri 2>&1 || true
   for node in /sys/class/drm/card[0-9]* /sys/class/drm/renderD*; do
