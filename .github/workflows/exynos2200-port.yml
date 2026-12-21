@@ -42,6 +42,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang lld llvm git make cmake ninja-build python3 flex bison m4 autoconf automake \
             pkg-config libncurses-dev libbsd-dev uuid-dev libblocksruntime-dev csh pax
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
+          sudo apt-get install -y --no-install-recommends clang-23 lld-23 llvm-23
+          echo /usr/lib/llvm-23/bin >> "$GITHUB_PATH"
+          echo 'XNU_LINUX_CLANG=clang-23' >> "$GITHUB_ENV"
+          clang-23 --version
           if ! command -v dsymutil >/dev/null 2>&1 && ! command -v llvm-dsymutil >/dev/null 2>&1; then
             echo '::error::Neither dsymutil nor llvm-dsymutil is available from the Ubuntu LLVM packages'
             exit 1
