@@ -773,7 +773,20 @@ pub fn main(cli: Cli) -> i32 {
         Command::SparseWrite { out, gunzip, expect_size } => phone::sparse_write(&out, gunzip, expect_size),
         Command::Standby { label, count } => Adb::connect(serial).and_then(|adb| standby::run(&adb, &label, count)),
         Command::Status { watch: None } => Adb::connect(serial).and_then(|adb| phone::status(&adb)),
-        Command::RuntimePreflight => Adb::connect(serial).and_then(|adb| phone::runtime_preflight(&adb)),
+        Command::RuntimePreflight => {
+            #[cfg(target_os = "android")]
+            {
+                if serial.is_some() {
+                    Err(anyhow::anyhow!("Android-native runtime-preflight does not accept --serial"))
+                } else {
+                    phone::runtime_preflight_local()
+                }
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                Adb::connect(serial).and_then(|adb| phone::runtime_preflight(&adb))
+            }
+        }
         Command::RuntimeInitOnly => Adb::connect(serial).and_then(|adb| phone::runtime_init_only(&adb)),
         Command::Status { watch: Some(seconds) } => Adb::connect(serial).and_then(|adb| {
             log::catch_stop();
