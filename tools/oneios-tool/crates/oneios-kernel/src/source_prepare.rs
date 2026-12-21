@@ -320,8 +320,16 @@ fn http_fetch() -> impl Fn(&str) -> Result<Vec<u8>> + Sync {
                         .join(", ");
                     let mut body = String::new();
                     let _ = response.into_reader().take(2048).read_to_string(&mut body);
-                    let detail = format!("HTTP {code}{}; body: {}", if headers.is_empty() { String::new() } else { format!(" ({headers})") }, body.trim());
-                    if retryable { Err(anyhow!("{url}: {detail}")) } else { return Err(anyhow!("{url}: {detail}")); }
+                    let detail = format!(
+                        "HTTP {code}{}; body: {}",
+                        if headers.is_empty() { String::new() } else { format!(" ({headers})") },
+                        body.trim()
+                    );
+                    if retryable {
+                        Err(anyhow!("{url}: {detail}"))
+                    } else {
+                        return Err(anyhow!("{url}: {detail}"));
+                    }
                 }
                 Err(error) => Err(anyhow!("{url}: network error: {error}")),
             };
@@ -367,13 +375,7 @@ pub fn prepare(tree: &Path, jobs: usize) -> Result<Summary> {
     if driverkit_tag != DRIVERKIT_TAG || trust_tag != TRUSTCACHE_TAG {
         bail!("no checked-in Apple header manifest for {driverkit_tag} / {trust_tag}; available pins are {DRIVERKIT_TAG} ({DRIVERKIT_COMMIT}) / {TRUSTCACHE_TAG} ({TRUSTCACHE_COMMIT})");
     }
-    prepare_with_fetch(
-        tree,
-        &driverkit_tag,
-        &trust_tag,
-        jobs,
-        &http_fetch(),
-    )
+    prepare_with_fetch(tree, &driverkit_tag, &trust_tag, jobs, &http_fetch())
 }
 
 pub fn main(tree: &Path) -> Result<i32> {
