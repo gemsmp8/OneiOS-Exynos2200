@@ -35,6 +35,43 @@ jobs:
           sh -n scripts/port/diagnose-exynos2200.sh
           python3 -m json.tool devices.json >/dev/null
           git diff --check
+      - name: Set up Android ARM64 Rust toolchain
+        run: |
+          set -euo pipefail
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" 'ndk;28.2.13676358'
+          rustup target add aarch64-linux-android
+      - name: Build and verify Android ARM64 runtime binaries
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$ndk/aarch64-linux-android30-clang"
+          export CC_aarch64_linux_android="$ndk/aarch64-linux-android30-clang"
+          export AR_aarch64_linux_android="$ndk/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk/aarch64-linux-android30-clang"
+
+          CARGO_TARGET_DIR=runtime/target/android-static cargo build --locked --release \
+            --manifest-path runtime/Cargo.toml --target aarch64-linux-android \
+            --config 'target.aarch64-linux-android.rustflags=["-C","target-feature=+crt-static"]' \
+            -p xnuhost --bin xnuhost
+          CARGO_TARGET_DIR=tools/oneios-tool/target cargo build --locked --release \
+            --manifest-path tools/oneios-tool/Cargo.toml --target aarch64-linux-android -p oneios-tool
+
+          out=out/exynos2200/runtime-stage
+          mkdir -p "$out/bin"
+          "$ndk/llvm-strip" --strip-all -o "$out/bin/xnuhost" runtime/target/android-static/aarch64-linux-android/release/xnuhost
+          "$ndk/llvm-strip" --strip-all -o "$out/bin/oneios-tool" tools/oneios-tool/target/aarch64-linux-android/release/oneios-tool
+          chmod 0755 "$out/bin/xnuhost" "$out/bin/oneios-tool"
+          "$ndk/llvm-readelf" -h "$out/bin/xnuhost" | grep -Eq 'Machine:.*AArch64'
+          "$ndk/llvm-readelf" -h "$out/bin/oneios-tool" | grep -Eq 'Machine:.*AArch64'
+          "$ndk/llvm-readelf" -d "$out/bin/xnuhost" | grep -q 'There is no dynamic section'
+          "$ndk/llvm-readelf" -l "$out/bin/oneios-tool" | grep -q '/system/bin/linker64'
+          (cd "$out/bin" && sha256sum xnuhost oneios-tool > SHA256SUMS)
+          cargo run --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool -- \
+            package manifest "$out" 0.1.0 "$GITHUB_SHA" 0 "$(cat runtime/package/min-oneos-fork)" 0
+          cat "$out/bin/SHA256SUMS"
       - name: Checkout the OneOS app submodule at its configured branch
         run: git submodule update --init --remote app
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -84,5 +121,12 @@ jobs:
           path: |
             out/exynos2200/*.apk
             out/exynos2200/*.sha256
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: oneios-exynos2200-android-arm64-runtime
+          path: out/exynos2200/runtime-stage/
           if-no-files-found: warn
           retention-days: 14

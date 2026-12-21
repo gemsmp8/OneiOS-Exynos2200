@@ -2682,6 +2682,16 @@ both kernel rollback files and verify them against the staged manifest.
 
 ## phone
 
+### S22 hosted-XNU runtime checks
+
+`phone runtime-preflight` is a read-only check for the Exynos SM-S901B: it confirms the `xnuhost` host row, KernelSU
+root, staged executable and runtime manifest, iOS image/kernel checksums, and hosted `gpu=2d` / no-takeover settings.
+It may execute only `xnuhost --host-info`; it never starts a guest. `phone runtime-init-only` repeats the same checks
+and, only when they pass, runs `xnuhost --init-only` with a 15-second timeout and two-second kill grace. This validates
+runtime configuration and metadata only; it does not start XNU, allocate guest RAM, initialize the display or GPU, or
+open a guest session. The S22-specific CI binary artifact has no firmware; see `docs/s22-exynos.md` for checksummed,
+reversible staging instructions.
+
 ### Native V54 update and rollback files
 
 OneOS handles ordinary updates on the next iKernel switch. `build package --with-ikernel`

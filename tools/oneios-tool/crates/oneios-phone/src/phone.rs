@@ -116,6 +116,7 @@ pub fn runtime_preflight(adb: &Adb) -> Result<()> {
     let root_ok = field("@@ROOT ").starts_with("0 ");
     let host_ok = field("@@HOST ").contains("galaxy-s22-exynos");
     let exe_ok = field("@@EXEC ") == "xnuhost yes";
+    let tool_ok = field("@@TOOL ") == "oneios-tool yes";
     let has_file = |name: &str| result.out.lines().any(|line| line.starts_with(&format!("@@FILE {name} present ")));
     let meta_ok = has_file("runtime.json") && has_file("runtime/bin/xnuhost");
     let manifest_ok = has_file("image/manifest.json") && has_file("image/kernel.kc");
@@ -133,6 +134,7 @@ pub fn runtime_preflight(adb: &Adb) -> Result<()> {
         ("KernelSU root uid", root_ok),
         ("runtime host profile", host_ok),
         ("runtime executable", exe_ok),
+        ("phone tool executable", tool_ok),
         ("runtime metadata", meta_ok),
         ("staged iOS image and kernel", manifest_ok),
         ("kernel checksum inventory", image_sum_ok),
@@ -147,6 +149,7 @@ pub fn runtime_preflight(adb: &Adb) -> Result<()> {
         || !root_ok
         || !host_ok
         || !exe_ok
+        || !tool_ok
         || !meta_ok
         || !manifest_ok
         || !image_sum_ok
@@ -155,6 +158,12 @@ pub fn runtime_preflight(adb: &Adb) -> Result<()> {
     {
         bail!("runtime preflight is not ready; resolve each FAIL/UNCONFIRMED check above (no guest was started)");
     }
+    Ok(())
+}
+
+/// Run only after the same read-only S22, staged image, checksum, and safe-profile preflight passes.
+pub fn runtime_init_only(adb: &Adb) -> Result<()> {
+    runtime_preflight(adb)?;
     let init = adb.root(&runtime_init_command())?;
     println!("bounded xnuhost init-only status: {}", init.status);
     println!("{}", init.out.trim());
@@ -182,6 +191,7 @@ for f in runtime/bin/xnuhost runtime/bin/oneios-tool runtime.json image/manifest
   if [ -f "$p" ]; then echo "@@FILE $f present $(stat -c %a "$p" 2>/dev/null) $(stat -c %s "$p" 2>/dev/null)"; else echo "@@FILE $f missing"; fi
 done
 if [ -x @STAGE@/runtime/bin/xnuhost ]; then echo "@@EXEC xnuhost yes"; else echo "@@EXEC xnuhost no"; fi
+if [ -x @STAGE@/runtime/bin/oneios-tool ]; then echo "@@TOOL oneios-tool yes"; else echo "@@TOOL oneios-tool no"; fi
 echo "@@MEM $(awk '/MemAvailable:/ {print $2}' /proc/meminfo)"
 echo "@@SPACE"; df -Pk @STAGE@ 2>/dev/null
 echo "@@CONF_BEGIN"; for f in @STAGE@/config/xnuhost.conf @STAGE@/image/xnuhost.conf @STAGE@/image/overlay/userland/xnuhost.conf; do [ -f "$f" ] && cat "$f"; done; echo "@@CONF_END"
@@ -1348,6 +1358,7 @@ mod addon_tests {
         let script = runtime_preflight_script();
         assert!(script.contains("xnuhost --host-info"));
         assert!(script.contains("sha256sum -c image.sha256"));
+        assert!(!script.contains("--init-only"));
         assert!(!script.contains("oneios_switch.sh"));
         assert!(!script.contains("xnuhost --session"));
         assert!(!script.contains("--takeover"));

@@ -498,6 +498,13 @@ The first build of the Android target took 23 min on this 4-CPU PC with `-j 2` (
 reuse cargo's build. `runtime/package/test.sh` checks that the package lists `bin/oneios-tool` with mode 0755 and that
 the file beside it is the same; `.github/scripts/check-phone-tool.sh VERSION` does the same in CI and the release.
 
+The focused `Exynos 2200 port validation` workflow also builds the Android `xnuhost` executable and `oneios-tool` for
+`aarch64-linux-android`, strips them with the pinned NDK, checks their ELF machine and `xnuhost` static linking, and
+uploads `oneios-exynos2200-android-arm64-runtime`. Its generated `runtime.json` inventories only those binaries; the
+artifact does not include the rest of the runtime or any iOS image/firmware. Use the `phone runtime-preflight` and
+`phone runtime-init-only` sequence in [the S22 instructions](s22-exynos.md#separate-android-arm64-binaries). The first
+command is read-only and fails closed if the separately staged image or safe profile is missing.
+
 `external/virglrenderer` (`scripts/setup/get-references.sh virglrenderer`) must be there before a build that goes to
 the phone: without it xnuhost and gpuctl build with the 2D GPU only and say so at run time ([releases.md](releases.md)).
 Since 2026-11-22 `runtime/build.sh STAGE` (and so `oneios-tool build package`) **refuses** to build a stage without it (`build:

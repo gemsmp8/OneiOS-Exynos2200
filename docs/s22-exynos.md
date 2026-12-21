@@ -27,11 +27,13 @@ If the S22 SGPU import path is cleared for testing, the first on-device GPU test
 ## Runtime preflight and init-only check
 
 `oneios-tool phone runtime-preflight` is read-only. It checks S22 identity, KernelSU uid, the S22 host row from
-`xnuhost --host-info`, staged runtime/image presence, executable permission, the image checksum inventory, and the
-effective safe profile. If those checks pass, it runs `xnuhost --init-only` under a 15 second timeout with a two second
-kill grace. The runtime mode validates arguments/config and resolves runtime/image version metadata, then exits before
-guest RAM allocation, display initialization, bridges, GPU setup, or `cpu::start`. Its success means **runtime
-initialization only**; XNU has not started. SIGTERM from the timeout cancels this short pre-session process.
+`xnuhost --host-info`, staged runtime/image presence, both executable permissions, the image checksum inventory, and the
+effective safe profile. It does not launch a guest or run `--init-only`. Only after it passes, the separate
+`oneios-tool phone runtime-init-only` command repeats all checks and runs `xnuhost --init-only` under a 15 second
+timeout with a two second kill grace. The runtime mode validates arguments/config and resolves runtime/image version
+metadata, then exits before guest RAM allocation, display initialization, bridges, GPU setup, or `cpu::start`. Its
+success means **runtime initialization only**; XNU has not started. SIGTERM from the timeout cancels this short
+pre-session process.
 
 This is the earliest safe runtime test in the current architecture. The first actual XNU instruction is entered by
 `cpu::start` only after `Session::boot`, which follows display initialization and guest setup. There is no existing
@@ -39,7 +41,8 @@ kernel-only startup boundary before that, and moving `cpu::start` earlier would 
 initialization log therefore still requires a separately designed boot path that can avoid display takeover and all
 experimental GPU work. Do not treat the init-only result as an XNU startup milestone.
 
-Run the check from the host with the S22 connected and already staged (this command does not stage firmware):
+Run the check from the host with the S22 connected and the runtime binaries staged (this command does not stage
+firmware):
 
 ```sh
 oneios-tool phone runtime-preflight
@@ -48,6 +51,64 @@ oneios-tool phone runtime-preflight
 It refuses readiness if model/codename/SoC, root, runtime files, `kernel.kc` checksum, `gpu=2d`, or hosted-mode
 confirmation is missing. The manifest is printed for audit; a complete firmware-image hash verification is not claimed
 by the current preflight.
+
+## Separate Android ARM64 binaries
+
+The debug APK does not contain the native runtime executables. CI builds them for `aarch64-linux-android` and publishes
+the `oneios-exynos2200-android-arm64-runtime` artifact with `xnuhost`, the Android `oneios-tool`, and `SHA256SUMS`.
+Its generated `runtime.json` describes these two executables; the artifact has no other runtime support files, iOS image,
+or firmware. Stage it only into a previously unused `/data/local/tmp/oneios/runtime` and preserve the checksum file.
+Verify the device copies with `sha256sum -c` before running the preflight.
+
+PowerShell staging (requires GitHub CLI, ADB, and a host build of `oneios-tool` from this branch for the preflight):
+
+```powershell
+$RunId = "<successful Actions run ID>"
+$ArtifactDir = Join-Path $PWD "s22-runtime-binaries"
+gh run download $RunId --name oneios-exynos2200-android-arm64-runtime --dir $ArtifactDir
+if ($LASTEXITCODE -ne 0) { throw "Could not download the runtime artifact" }
+
+foreach ($line in Get-Content (Join-Path $ArtifactDir "bin\SHA256SUMS")) {
+    if ($line -notmatch '^([0-9a-f]{64})\s+(xnuhost|oneios-tool)$') { throw "Unexpected checksum entry: $line" }
+    $expected = $Matches[1]
+    $name = $Matches[2]
+    $actual = (Get-FileHash (Join-Path (Join-Path $ArtifactDir "bin") $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $expected) { throw "Checksum mismatch for $name" }
+}
+
+$RemoteTemp = "/data/local/tmp/oneios-s22-runtime-$([guid]::NewGuid().ToString('N'))"
+adb shell "mkdir -m 700 '$RemoteTemp'"
+if ($LASTEXITCODE -ne 0) { throw "Could not create temporary ADB directory" }
+adb push (Join-Path $ArtifactDir "bin\xnuhost") "$RemoteTemp/xnuhost"
+if ($LASTEXITCODE -ne 0) { throw "Could not push xnuhost" }
+adb push (Join-Path $ArtifactDir "bin\oneios-tool") "$RemoteTemp/oneios-tool"
+if ($LASTEXITCODE -ne 0) { throw "Could not push oneios-tool" }
+adb push (Join-Path $ArtifactDir "bin\SHA256SUMS") "$RemoteTemp/SHA256SUMS"
+if ($LASTEXITCODE -ne 0) { throw "Could not push SHA256SUMS; remove only $RemoteTemp after checking it" }
+adb push (Join-Path $ArtifactDir "runtime.json") "$RemoteTemp/runtime.json"
+if ($LASTEXITCODE -ne 0) { throw "Could not push runtime.json; remove only $RemoteTemp after checking it" }
+
+adb shell su -c "set -e; test ! -e /data/local/tmp/oneios/runtime/bin/xnuhost && test ! -e /data/local/tmp/oneios/runtime/bin/oneios-tool && test ! -e /data/local/tmp/oneios/runtime/bin/SHA256SUMS && test ! -e /data/local/tmp/oneios/runtime/runtime.json || { echo 'Refusing to overwrite existing runtime files'; exit 1; }; mkdir -p /data/local/tmp/oneios/runtime/bin; cp '$RemoteTemp/xnuhost' /data/local/tmp/oneios/runtime/bin/xnuhost; cp '$RemoteTemp/oneios-tool' /data/local/tmp/oneios/runtime/bin/oneios-tool; cp '$RemoteTemp/SHA256SUMS' /data/local/tmp/oneios/runtime/bin/SHA256SUMS; cp '$RemoteTemp/runtime.json' /data/local/tmp/oneios/runtime/runtime.json; chmod 0755 /data/local/tmp/oneios/runtime/bin/xnuhost /data/local/tmp/oneios/runtime/bin/oneios-tool; chmod 0644 /data/local/tmp/oneios/runtime/bin/SHA256SUMS /data/local/tmp/oneios/runtime/runtime.json; cd /data/local/tmp/oneios/runtime/bin; sha256sum -c SHA256SUMS"
+if ($LASTEXITCODE -ne 0) { throw "On-device checksum validation failed; do not execute either binary" }
+adb shell su -c "rm -rf '$RemoteTemp'"
+
+# First test: runs on this Windows host and queries the connected S22 over ADB.
+cargo run --locked --manifest-path .\tools\oneios-tool\Cargo.toml -p oneios-tool -- phone runtime-preflight
+if ($LASTEXITCODE -ne 0) { throw "Runtime preflight failed. Read its checks; do not run init-only unless all pass." }
+```
+
+If the preflight reports missing image files, stop there. This binary-only artifact cannot satisfy the image checks,
+and no firmware is downloaded or staged. If a complete, separately staged iOS image later makes every preflight check
+pass, run this as the second test:
+
+```powershell
+cargo run --locked --manifest-path .\tools\oneios-tool\Cargo.toml -p oneios-tool -- phone runtime-init-only
+```
+
+It rechecks readiness and invokes only the 15-second config-only `xnuhost --init-only` mode. To undo this binary-only staging, after confirming no process uses those files,
+remove just `/data/local/tmp/oneios/runtime/bin/{xnuhost,oneios-tool,SHA256SUMS}` and
+`/data/local/tmp/oneios/runtime/runtime.json`; use `rmdir` on created parent folders only when they are empty. Do not
+remove the whole `/data/local/tmp/oneios` tree.
 
 ## Probe before enabling hardware paths
 

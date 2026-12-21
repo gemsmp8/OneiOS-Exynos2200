@@ -80,6 +80,8 @@ pub enum Command {
     },
     /// Read-only audit of the S22's staged hosted-XNU runtime and iOS image; never starts a guest
     RuntimePreflight,
+    /// Run xnuhost's bounded config-only initialization after the read-only runtime preflight passes
+    RuntimeInitOnly,
     /// Read-only screen-off case, battery, CPU and suspend metrics as TSV (five seconds between samples)
     Standby {
         /// Short label attached to every row (ASCII letters, digits, hyphens or underscores)
@@ -772,6 +774,7 @@ pub fn main(cli: Cli) -> i32 {
         Command::Standby { label, count } => Adb::connect(serial).and_then(|adb| standby::run(&adb, &label, count)),
         Command::Status { watch: None } => Adb::connect(serial).and_then(|adb| phone::status(&adb)),
         Command::RuntimePreflight => Adb::connect(serial).and_then(|adb| phone::runtime_preflight(&adb)),
+        Command::RuntimeInitOnly => Adb::connect(serial).and_then(|adb| phone::runtime_init_only(&adb)),
         Command::Status { watch: Some(seconds) } => Adb::connect(serial).and_then(|adb| {
             log::catch_stop();
             loop {
@@ -1096,6 +1099,18 @@ mod cli_tests {
         for (label, count) in [("a b", "5"), ("ios", "1"), ("ios", "121")] {
             assert!(TestPhoneCli::try_parse_from(["phone", "standby", label, count]).is_err());
         }
+    }
+
+    #[test]
+    fn phone_runtime_preflight_and_init_only_are_separate_commands() {
+        assert!(matches!(
+            TestPhoneCli::try_parse_from(["phone", "runtime-preflight"]).unwrap().cli.command,
+            Command::RuntimePreflight
+        ));
+        assert!(matches!(
+            TestPhoneCli::try_parse_from(["phone", "runtime-init-only"]).unwrap().cli.command,
+            Command::RuntimeInitOnly
+        ));
     }
 
     #[test]
