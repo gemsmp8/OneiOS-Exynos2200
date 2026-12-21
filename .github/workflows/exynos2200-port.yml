@@ -54,13 +54,34 @@ jobs:
           if ! test -f /usr/include/dispatch/dispatch.h; then
             swift_url=https://download.swift.org/swift-6.2.1-release/ubuntu2404/swift-6.2.1-RELEASE/swift-6.2.1-RELEASE-ubuntu24.04.tar.gz
             curl --fail --location --retry 3 "$swift_url" --output "$RUNNER_TEMP/swift.tar.gz"
-            mkdir -p "$RUNNER_TEMP/swift/usr"
-            tar -tzf "$RUNNER_TEMP/swift.tar.gz" | awk '/\/dispatch\// || /\/Block\// || /\/linux\/lib(dispatch|BlocksRuntime)\.so$/ {print}' > "$RUNNER_TEMP/swift-files"
-            test -s "$RUNNER_TEMP/swift-files"
-            tar -xzf "$RUNNER_TEMP/swift.tar.gz" -C "$RUNNER_TEMP/swift" --strip-components=1 -T "$RUNNER_TEMP/swift-files"
-            echo "CPPFLAGS=-I$RUNNER_TEMP/swift/usr/lib/swift -I$RUNNER_TEMP/swift/usr/lib/swift/Block" >> "$GITHUB_ENV"
-            echo "LDFLAGS=-L$RUNNER_TEMP/swift/usr/lib/swift/linux -Wl,-rpath,$RUNNER_TEMP/swift/usr/lib/swift/linux" >> "$GITHUB_ENV"
+            swift_root=swift-6.2.1-RELEASE-ubuntu24.04/usr/lib/swift
+            files=(
+              "$swift_root/dispatch/dispatch.h"
+              "$swift_root/Block/Block.h"
+              "$swift_root/linux/libdispatch.so"
+              "$swift_root/linux/libBlocksRuntime.so"
+            )
+            tar -tf "$RUNNER_TEMP/swift.tar.gz" > "$RUNNER_TEMP/swift-archive-files"
+            for file in "${files[@]}"; do
+              grep -Fxq "$file" "$RUNNER_TEMP/swift-archive-files" || { echo "::error::Swift archive is missing $file"; exit 1; }
+            done
+            tar -xzf "$RUNNER_TEMP/swift.tar.gz" -C "$RUNNER_TEMP" "${files[@]}"
+            swift_root="$RUNNER_TEMP/$swift_root"
+            test -s "$swift_root/dispatch/dispatch.h"
+            test -s "$swift_root/Block/Block.h"
+            test -s "$swift_root/linux/libdispatch.so"
+            test -s "$swift_root/linux/libBlocksRuntime.so"
+            sudo install -d /usr/include/dispatch /usr/include/Block
+            sudo cp -a "$swift_root/dispatch/." /usr/include/dispatch/
+            sudo install -m 0644 "$swift_root/Block/Block.h" /usr/include/Block/Block.h
+            sudo install -m 0644 "$swift_root/linux/libdispatch.so" /usr/lib/libdispatch.so
+            sudo install -m 0644 "$swift_root/linux/libBlocksRuntime.so" /usr/lib/libBlocksRuntime.so
+            sudo ldconfig
           fi
+          test -s /usr/include/dispatch/dispatch.h
+          test -s /usr/include/Block/Block.h
+          ldconfig -p | grep -F 'libdispatch.so' >/dev/null
+          ldconfig -p | grep -F 'libBlocksRuntime.so' >/dev/null
       - name: Build hosted XNU for iOS 27.2.1 (24B156), without firmware inputs
         timeout-minutes: 90
         env:
