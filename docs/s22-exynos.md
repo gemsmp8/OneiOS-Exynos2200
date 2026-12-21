@@ -24,6 +24,31 @@ The non-guest self-test exists as `gpuctl amdgpu NODE --heap`. It allocates temp
 
 If the S22 SGPU import path is cleared for testing, the first on-device GPU test should be explicit and use the heap, never udmabuf: `adb shell su -c '/data/local/tmp/oneios/runtime/bin/gpuctl amdgpu /dev/dri/renderD128 --heap'`. Capture `adb logcat -d -b all -v threadtime` and `adb shell su -c dmesg` immediately before and after. This test remains separate from the session profile; do not change `gpu=2d` or set `ram-heap=1` for the guest until the DMA-heap renderer path passes and the 24B156 plug-in exists.
 
+## Runtime preflight and init-only check
+
+`oneios-tool phone runtime-preflight` is read-only. It checks S22 identity, KernelSU uid, the S22 host row from
+`xnuhost --host-info`, staged runtime/image presence, executable permission, the image checksum inventory, and the
+effective safe profile. If those checks pass, it runs `xnuhost --init-only` under a 15 second timeout with a two second
+kill grace. The runtime mode validates arguments/config and resolves runtime/image version metadata, then exits before
+guest RAM allocation, display initialization, bridges, GPU setup, or `cpu::start`. Its success means **runtime
+initialization only**; XNU has not started. SIGTERM from the timeout cancels this short pre-session process.
+
+This is the earliest safe runtime test in the current architecture. The first actual XNU instruction is entered by
+`cpu::start` only after `Session::boot`, which follows display initialization and guest setup. There is no existing
+kernel-only startup boundary before that, and moving `cpu::start` earlier would change setup ordering. A real XNU
+initialization log therefore still requires a separately designed boot path that can avoid display takeover and all
+experimental GPU work. Do not treat the init-only result as an XNU startup milestone.
+
+Run the check from the host with the S22 connected and already staged (this command does not stage firmware):
+
+```sh
+oneios-tool phone runtime-preflight
+```
+
+It refuses readiness if model/codename/SoC, root, runtime files, `kernel.kc` checksum, `gpu=2d`, or hosted-mode
+confirmation is missing. The manifest is printed for audit; a complete firmware-image hash verification is not claimed
+by the current preflight.
+
 ## Probe before enabling hardware paths
 
 The app's existing **Device Report** screen reads model, codename, SoC, Android/One UI, storage, display, and root-manager facts. Its separate root check is user-confirmed. For GPU and kernel interface facts, run the focused read-only shell report as root beside Android:

@@ -706,6 +706,17 @@ pub fn main() -> i32 {
             format!("{versions}, engine {}", config.engine)
         })
     );
+    if config.init_only {
+        if config.engine != config::Engine::Xnu
+            || config.gpu != config::Gpu::TwoD
+            || config.session_mode != config::SessionMode::Hosted
+        {
+            loge!("--init-only requires engine=xnu, gpu=2d, and session-mode=hosted (takeover disabled)");
+            return EXIT_SETUP;
+        }
+        logi!("runtime initialization completed: configuration and image metadata accepted; no XNU kernel was started");
+        return 0;
+    }
     oneencoder::switches::set_decoder(config.decoder == config::Decoder::Auto, config.decoder_codecs);
     // engine=ikernel (`--mode ikernel`): no XNU, no vCPUs, no guest RAM; xnuhost supervises ikernel and bridges the
     // phone's drivers to it (ikernel_host/run.rs). Nothing of the hosted machine below runs.

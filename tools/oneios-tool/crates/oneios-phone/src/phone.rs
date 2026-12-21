@@ -102,27 +102,13 @@ pub fn status(adb: &Adb) -> Result<()> {
 /// Read-only, fail-closed audit for the first S22 hosted-XNU experiment. It deliberately does not start xnuhost.
 pub fn runtime_preflight(adb: &Adb) -> Result<()> {
     adb.need_root()?;
-    let script = format!("set +e\n\
-echo '@@MODEL '$(getprop ro.product.model)\n\
-echo '@@DEVICE '$(getprop ro.product.device)\n\
-echo '@@SOC '$(getprop ro.soc.model)\n\
-echo '@@SDK '$(getprop ro.build.version.sdk)\n\
-echo '@@ROOT '$(id -u)' '$(getprop ro.su.version)\n\
-echo '@@HOST '$(/data/local/tmp/oneios/runtime/bin/xnuhost --host-info 2>&1)\n\
-for f in runtime/bin/xnuhost runtime/bin/oneios-tool runtime.json image/manifest.json image/kernel.kc config/xnuhost.conf; do case "$f" in runtime.json) p={STAGE}/runtime/runtime.json;; *) p={STAGE}/$f;; esac; if [ -f \"$p\" ]; then echo \"@@FILE $f present $(stat -c %a \"$p\" 2>/dev/null) $(stat -c %s \"$p\" 2>/dev/null)\"; else echo \"@@FILE $f missing\"; fi; done\n\
-if [ -x {STAGE}/runtime/bin/xnuhost ]; then echo '@@EXEC xnuhost yes'; else echo '@@EXEC xnuhost no'; fi\n\
-echo '@@MEM '$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)\n\
-echo '@@SPACE'; df -Pk {STAGE} 2>/dev/null\n\
-echo '@@CONF_BEGIN'; for f in {STAGE}/config/xnuhost.conf {STAGE}/image/xnuhost.conf {STAGE}/image/overlay/userland/xnuhost.conf; do [ -f \"$f\" ] && cat \"$f\"; done; echo '@@CONF_END'\n\
-echo '@@MANIFEST'; cat {STAGE}/image/manifest.json 2>/dev/null\n\
-echo '@@SHA'; sha256sum {STAGE}/image/kernel.kc 2>/dev/null\n\
-echo '@@IMAGE_SUM_CHECK'; (cd {STAGE} && sha256sum -c image.sha256 2>&1)\n\
-echo '@@RUNTIME_CONF'; cat {STAGE}/runtime.conf 2>/dev/null\n\
-echo '@@RUNNING '$(pidof xnuhost 2>/dev/null)\n");
+    let script = runtime_preflight_script();
     let result = adb.root(&script)?;
     println!("S22 hosted-XNU preflight (read-only; no guest started)");
     println!("{}", result.out.trim());
-    if result.status != 0 { bail!("phone preflight command failed with status {}", result.status); }
+    if result.status != 0 {
+        bail!("phone preflight command failed with status {}", result.status);
+    }
     let field = |key: &str| result.out.lines().find_map(|line| line.strip_prefix(key)).unwrap_or("").trim();
     let model_ok = field("@@MODEL ") == "SM-S901B";
     let device_ok = field("@@DEVICE ") == "r0s";
@@ -137,19 +123,78 @@ echo '@@RUNNING '$(pidof xnuhost 2>/dev/null)\n");
         && result.out.lines().any(|line| line.contains("kernel.kc: OK"));
     let conf = result.out.split("@@CONF_BEGIN").nth(1).and_then(|s| s.split("@@CONF_END").next()).unwrap_or("");
     let gpu_ok = conf.lines().any(|l| l.trim() == "gpu=2d");
-    let hosted_ok = conf.lines().any(|l| l.trim() == "session-mode=hosted") || field("@@HOST ").contains("session-mode=hosted");
+    let hosted_ok =
+        conf.lines().any(|l| l.trim() == "session-mode=hosted") || field("@@HOST ").contains("session-mode=hosted");
     let takeover_ok = !conf.lines().any(|l| l.trim() == "session-mode=takeover") && hosted_ok;
-    for (name, ok) in [("identity model", model_ok), ("identity codename", device_ok), ("identity SoC", soc_ok),
-        ("KernelSU root uid", root_ok), ("runtime host profile", host_ok), ("runtime executable", exe_ok),
-        ("runtime metadata", meta_ok), ("staged iOS image and kernel", manifest_ok), ("kernel checksum inventory", image_sum_ok),
-        ("gpu=2d", gpu_ok), ("hosted XNU and takeover disabled", takeover_ok)] {
+    for (name, ok) in [
+        ("identity model", model_ok),
+        ("identity codename", device_ok),
+        ("identity SoC", soc_ok),
+        ("KernelSU root uid", root_ok),
+        ("runtime host profile", host_ok),
+        ("runtime executable", exe_ok),
+        ("runtime metadata", meta_ok),
+        ("staged iOS image and kernel", manifest_ok),
+        ("kernel checksum inventory", image_sum_ok),
+        ("gpu=2d", gpu_ok),
+        ("hosted XNU and takeover disabled", takeover_ok),
+    ] {
         println!("check {name}: {}", if ok { "PASS" } else { "FAIL/UNCONFIRMED" });
     }
-    if !model_ok || !device_ok || !soc_ok || !root_ok || !host_ok || !exe_ok || !meta_ok || !manifest_ok || !image_sum_ok || !gpu_ok || !takeover_ok {
+    if !model_ok
+        || !device_ok
+        || !soc_ok
+        || !root_ok
+        || !host_ok
+        || !exe_ok
+        || !meta_ok
+        || !manifest_ok
+        || !image_sum_ok
+        || !gpu_ok
+        || !takeover_ok
+    {
         bail!("runtime preflight is not ready; resolve each FAIL/UNCONFIRMED check above (no guest was started)");
     }
-    println!("milestone: preflight only; no XNU initialization attempted");
+    let init = adb.root(&runtime_init_command())?;
+    println!("bounded xnuhost init-only status: {}", init.status);
+    println!("{}", init.out.trim());
+    println!("{}", init.err.trim());
+    if init.status != 0 {
+        bail!(
+            "bounded xnuhost runtime initialization failed or timed out (status {}); XNU was not started",
+            init.status
+        );
+    }
+    println!("milestone: xnuhost runtime/config initialization completed; XNU kernel was not started");
     Ok(())
+}
+
+fn runtime_preflight_script() -> String {
+    r#"set +e
+echo "@@MODEL $(getprop ro.product.model)"
+echo "@@DEVICE $(getprop ro.product.device)"
+echo "@@SOC $(getprop ro.soc.model)"
+echo "@@SDK $(getprop ro.build.version.sdk)"
+echo "@@ROOT $(id -u) $(getprop ro.su.version)"
+echo "@@HOST $(@STAGE@/runtime/bin/xnuhost --host-info 2>&1)"
+for f in runtime/bin/xnuhost runtime/bin/oneios-tool runtime.json image/manifest.json image/kernel.kc config/xnuhost.conf; do
+  if [ "$f" = runtime.json ]; then p=@STAGE@/runtime/runtime.json; else p=@STAGE@/$f; fi
+  if [ -f "$p" ]; then echo "@@FILE $f present $(stat -c %a "$p" 2>/dev/null) $(stat -c %s "$p" 2>/dev/null)"; else echo "@@FILE $f missing"; fi
+done
+if [ -x @STAGE@/runtime/bin/xnuhost ]; then echo "@@EXEC xnuhost yes"; else echo "@@EXEC xnuhost no"; fi
+echo "@@MEM $(awk '/MemAvailable:/ {print $2}' /proc/meminfo)"
+echo "@@SPACE"; df -Pk @STAGE@ 2>/dev/null
+echo "@@CONF_BEGIN"; for f in @STAGE@/config/xnuhost.conf @STAGE@/image/xnuhost.conf @STAGE@/image/overlay/userland/xnuhost.conf; do [ -f "$f" ] && cat "$f"; done; echo "@@CONF_END"
+echo "@@MANIFEST"; cat @STAGE@/image/manifest.json 2>/dev/null
+echo "@@SHA"; sha256sum @STAGE@/image/kernel.kc 2>/dev/null
+echo "@@IMAGE_SUM_CHECK"; (cd @STAGE@ && sha256sum -c image.sha256 2>&1)
+echo "@@RUNTIME_CONF"; cat @STAGE@/runtime.conf 2>/dev/null
+echo "@@RUNNING $(pidof xnuhost 2>/dev/null)"
+"#.replace("@STAGE@", STAGE)
+}
+
+fn runtime_init_command() -> String {
+    format!("timeout -k 2 15 {STAGE}/runtime/bin/xnuhost --init-only --runtime {STAGE}/runtime --image {STAGE}/image\n")
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -1293,7 +1338,27 @@ pub fn sparse_write(out: &str, gunzip: bool, expect: Option<u64>) -> Result<()> 
 
 #[cfg(test)]
 mod addon_tests {
-    use super::{cdhash_list, image_import_script, image_replace_script, image_script, owner_trust_with};
+    use super::{
+        cdhash_list, image_import_script, image_replace_script, image_script, owner_trust_with, runtime_init_command,
+        runtime_preflight_script,
+    };
+
+    #[test]
+    fn runtime_preflight_only_reads_and_uses_host_info() {
+        let script = runtime_preflight_script();
+        assert!(script.contains("xnuhost --host-info"));
+        assert!(script.contains("sha256sum -c image.sha256"));
+        assert!(!script.contains("oneios_switch.sh"));
+        assert!(!script.contains("xnuhost --session"));
+        assert!(!script.contains("--takeover"));
+        assert!(!script.contains("rm -"));
+        assert!(!script.contains("setprop "));
+        assert!(!script.contains("mount "));
+        let init = runtime_init_command();
+        assert!(init.contains("timeout -k 2 15"));
+        assert!(init.contains("xnuhost --init-only"));
+        assert!(!init.contains("--takeover"));
+    }
 
     #[test]
     fn cdhash_lines_and_the_trust_file() {

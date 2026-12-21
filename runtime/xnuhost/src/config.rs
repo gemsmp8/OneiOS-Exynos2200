@@ -940,6 +940,8 @@ pub struct Config {
     pub takeover_swappiness: Option<u32>,
     /// --host-info: print the host table's answer for this phone (host-info: device=... takeover=...) and exit
     pub host_info: bool,
+    /// --init-only: validate runtime and image configuration, then exit before session, devices, or XNU execution
+    pub init_only: bool,
     /// touch-sleep=0: the brightness bridge never puts the touch IC to sleep (ONEIOS_TSP_OFF=0)
     pub touch_sleep: bool,
     /// a file of scripted touches and keys (input_script.rs), "" = none
@@ -1481,6 +1483,7 @@ impl Config {
             takeover_reclaim: true,
             takeover_swappiness: None,
             host_info: false,
+            init_only: false,
             touch_sleep: true,
             input_script: String::new(),
             pen: Pen::Off,
@@ -2044,6 +2047,7 @@ impl Config {
                 "-v" => self.log_level = Level::Debug,
                 "--selftest" => self.selftest = true,
                 "--host-info" => self.host_info = true,
+                "--init-only" => self.init_only = true,
                 "--no-input" => self.input = false,
                 "--no-tasks" => self.tasks = false,
                 "-h" | "--help" => return Err(ConfigError { lines: Vec::new(), usage: true }),

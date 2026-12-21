@@ -167,6 +167,18 @@ fn settings_and_sizes() {
 }
 
 #[test]
+fn init_only_is_a_parseable_pre_session_runtime_mode() {
+    let dir = testdir("init-only");
+    let image = image_set(&dir, "image");
+    let c = run(&["--init-only", "--image", &image]).unwrap();
+    assert!(c.init_only);
+    let mut c = Config::new();
+    assert!(args(&mut c, &["--unknown-init-mode"]).is_err());
+    assert!(!Config::new().init_only);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn command_line_and_image_set() {
     let dir = testdir("cmdline");
     let dirs = dir.to_str().unwrap();
