@@ -67,9 +67,9 @@ jobs:
             for file in "${files[@]}"; do
               grep -Fxq "$file" "$RUNNER_TEMP/swift-archive-files" || { echo "::error::Swift archive is missing $file"; exit 1; }
             done
-            mapfile -t files < <(awk -v root="$swift_root/" 'index($0, root "dispatch/") == 1 || index($0, root "os/") == 1 {print}' "$RUNNER_TEMP/swift-archive-files")
-            files+=("$swift_root/Block/Block.h" "$swift_root/linux/libdispatch.so" "$swift_root/linux/libBlocksRuntime.so")
-            tar -xzf "$RUNNER_TEMP/swift.tar.gz" -C "$RUNNER_TEMP" "${files[@]}"
+            tar -xzf "$RUNNER_TEMP/swift.tar.gz" -C "$RUNNER_TEMP" --wildcards \
+              "$swift_root/dispatch/*" "$swift_root/os/*" "$swift_root/Block/Block.h" \
+              "$swift_root/linux/libdispatch.so" "$swift_root/linux/libBlocksRuntime.so"
             swift_root="$RUNNER_TEMP/$swift_root"
             test -s "$swift_root/dispatch/dispatch.h"
             test -s "$swift_root/Block/Block.h"
