@@ -1,0 +1,104 @@
+[
+  {
+    "name": "IOKernelReportStructs.h",
+    "sha": "71c98a84650a7da3c66618d4306852d3df1c4d60",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/IOKernelReportStructs.h",
+    "type": "file"
+  },
+  {
+    "name": "IOKitKeys.h",
+    "sha": "a304bd533485861dc79a8af0999366fce0238348",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/IOKitKeys.h",
+    "type": "file"
+  },
+  {
+    "name": "IORPC.h",
+    "sha": "7ffc6b73e32ba98616e35c999945d367d2b8751d",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/IORPC.h",
+    "type": "file"
+  },
+  {
+    "name": "IOReportTypes.h",
+    "sha": "dd81759a416ba5cc3b5f6b79f843554765053c22",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/IOReportTypes.h",
+    "type": "file"
+  },
+  {
+    "name": "IOReturn.h",
+    "sha": "e36d37b374d1443c7721ade372a92ccc60d1d129",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/IOReturn.h",
+    "type": "file"
+  },
+  {
+    "name": "IOTypes.h",
+    "sha": "9605ab33376ac1b0bc805829a6ddf614d0738c18",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/IOTypes.h",
+    "type": "file"
+  },
+  {
+    "name": "OSBoundedArray.h",
+    "sha": "e413229b982880b91350e82520e4aaa6dfd18124",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/OSBoundedArray.h",
+    "type": "file"
+  },
+  {
+    "name": "OSBoundedArrayRef.h",
+    "sha": "4467f6b6ff2ff3e50f495bcfce751adb82bd72a4",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/OSBoundedArrayRef.h",
+    "type": "file"
+  },
+  {
+    "name": "OSBoundedPtr.h",
+    "sha": "6ea9b1340603fbb5edf7072a276650aed2223f58",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/OSBoundedPtr.h",
+    "type": "file"
+  },
+  {
+    "name": "OSBoundedPtrFwd.h",
+    "sha": "04c4df48c508f6c9c1a3f53fbb613130ede06b2f",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/OSBoundedPtrFwd.h",
+    "type": "file"
+  },
+  {
+    "name": "bounded_array.h",
+    "sha": "57e102743d6f6039a27a6ff8310e9ce63d878d0e",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/bounded_array.h",
+    "type": "file"
+  },
+  {
+    "name": "bounded_array_ref.h",
+    "sha": "fe060a6d72a9f6930071a701caf162d9bf275fff",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/bounded_array_ref.h",
+    "type": "file"
+  },
+  {
+    "name": "bounded_ptr.h",
+    "sha": "4c7de13f1a5bfe6d130413bde4c9c3de444a93ad",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/bounded_ptr.h",
+    "type": "file"
+  },
+  {
+    "name": "bounded_ptr_fwd.h",
+    "sha": "9613279e9841fef46f10398d4d5ac0d2c44a589a",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/bounded_ptr_fwd.h",
+    "type": "file"
+  },
+  {
+    "name": "macro_help.h",
+    "sha": "02fff0602846c259670822c9766424c106ea6a2b",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/macro_help.h",
+    "type": "file"
+  },
+  {
+    "name": "queue_implementation.h",
+    "sha": "e92c2c54c77e1db1ce56502872a38a73bd4c2a8f",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/queue_implementation.h",
+    "type": "file"
+  },
+  {
+    "name": "safe_allocation.h",
+    "sha": "1d4759b1ab36d76e7604adce3939ef5b6a56d12f",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/iokit/DriverKit/safe_allocation.h",
+    "type": "file"
+  }
+]

@@ -154,7 +154,7 @@ both in UniXNU's link step and after hosted fixup.
 
 `oneios-tool kernel prepare-xnu-source` replaces `prepare-xnu-source.py` at both UniXNU call sites. It restores
 DriverKit, DriverKit/crypto and TrustCache headers from checked-in manifests pinned to Apple's immutable XNU
-commits (`2c2f96dc2b9a4408a43d3150ae9c105355ca3daa` and
+commits (`ac9718fb1af618d5ce8678d0dc6e8a58f252216f` and
 `aca3beaa3dfbd42498b42c5e5ce20a938e6554e5`). The manifests preserve the existing tags and each downloaded file is
 verified against its Git blob SHA-1 before it is written; SHA-256 is recorded as well. This avoids GitHub's
 directory-listing API and requires no token on a fresh Actions runner. Unknown tag overrides fail clearly instead

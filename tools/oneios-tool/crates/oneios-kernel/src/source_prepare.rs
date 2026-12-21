@@ -2,7 +2,7 @@
 //!
 //! This is the Rust implementation of UniXNU's `scripts/prepare-xnu-source.py`. The pinned driver calls
 //! `oneios-tool kernel prepare-xnu-source` after making and patching `.cache/xnu-work`; no Python preparer runs.
-//! DriverKit and its crypto subdirectory come from `UNIXNU_DRIVERKIT_TAG` (default xnu-10063.121.3), TrustCache
+//! DriverKit and its crypto subdirectory come from `UNIXNU_DRIVERKIT_TAG` (default xnu-12377.121.6), TrustCache
 //! from `UNIXNU_TRUSTCACHE_TAG` (default xnu-8796.101.5). Downloads are checked against GitHub's Git blob SHA-1,
 //! recorded with their SHA-256, and merged into `.cache/sources/xnu-restored-headers.json` in a stable order.
 //! Committed manifests pin the header lists to immutable Apple XNU commits, avoiding the GitHub directory API.
@@ -20,13 +20,13 @@ use oneios_common::json::{self, Value};
 use rayon::prelude::*;
 use sha1::{Digest as _, Sha1};
 
-const DRIVERKIT_TAG: &str = "xnu-10063.121.3";
+const DRIVERKIT_TAG: &str = "xnu-12377.121.6";
 const TRUSTCACHE_TAG: &str = "xnu-8796.101.5";
 const API_ROOT: &str = "https://api.github.com/repos/apple-oss-distributions/xnu/contents";
-const DRIVERKIT_COMMIT: &str = "2c2f96dc2b9a4408a43d3150ae9c105355ca3daa";
+const DRIVERKIT_COMMIT: &str = "ac9718fb1af618d5ce8678d0dc6e8a58f252216f";
 const TRUSTCACHE_COMMIT: &str = "aca3beaa3dfbd42498b42c5e5ce20a938e6554e5";
-const DRIVERKIT_MANIFEST: &str = include_str!("../data/xnu-10063.121.3/driverkit.json");
-const CRYPTO_MANIFEST: &str = include_str!("../data/xnu-10063.121.3/crypto.json");
+const DRIVERKIT_MANIFEST: &str = include_str!("../data/xnu-12377.121.6/driverkit.json");
+const CRYPTO_MANIFEST: &str = include_str!("../data/xnu-12377.121.6/crypto.json");
 const TRUSTCACHE_MANIFEST: &str = include_str!("../data/xnu-8796.101.5/trustcache.json");
 
 #[derive(Clone, Debug)]
