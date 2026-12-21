@@ -28,6 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           sh scripts/port/test-verify-host.sh
+          sh -n scripts/port/diagnose-exynos2200.sh
           python3 -m json.tool devices.json >/dev/null
           git diff --check
       - name: Checkout the OneOS app submodule at its configured branch
@@ -70,6 +71,7 @@ jobs:
           cp "$apk" out/exynos2200/OneOS-exynos2200-debug.apk
           (cd out/exynos2200 && sha256sum OneOS-exynos2200-debug.apk > OneOS-exynos2200-debug.apk.sha256)
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging out/exynos2200/OneOS-exynos2200-debug.apk | head -n 1
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs out/exynos2200/OneOS-exynos2200-debug.apk
           .github/scripts/check-apk.sh out/exynos2200/OneOS-exynos2200-debug.apk app/app-android/packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
