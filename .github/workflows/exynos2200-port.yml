@@ -65,10 +65,15 @@ jobs:
           "$ndk/llvm-strip" --strip-all -o "$out/bin/xnuhost" runtime/target/android-static/aarch64-linux-android/release/xnuhost
           "$ndk/llvm-strip" --strip-all -o "$out/bin/oneios-tool" tools/oneios-tool/target/aarch64-linux-android/release/oneios-tool
           chmod 0755 "$out/bin/xnuhost" "$out/bin/oneios-tool"
-          "$ndk/llvm-readelf" -h "$out/bin/xnuhost" | grep -Eq 'Machine:.*AArch64'
-          "$ndk/llvm-readelf" -h "$out/bin/oneios-tool" | grep -Eq 'Machine:.*AArch64'
-          "$ndk/llvm-readelf" -d "$out/bin/xnuhost" | grep -q 'There is no dynamic section'
-          "$ndk/llvm-readelf" -l "$out/bin/oneios-tool" | grep -q '/system/bin/linker64'
+          xnuhost_header=$("$ndk/llvm-readelf" -h "$out/bin/xnuhost")
+          tool_header=$("$ndk/llvm-readelf" -h "$out/bin/oneios-tool")
+          xnuhost_dynamic=$("$ndk/llvm-readelf" -d "$out/bin/xnuhost" 2>&1 || true)
+          tool_program=$("$ndk/llvm-readelf" -l "$out/bin/oneios-tool")
+          printf '%s\n' "$xnuhost_header" "$tool_header" "$xnuhost_dynamic" "$tool_program"
+          [[ "$xnuhost_header" == *'Machine: '*AArch64* ]] || { echo 'xnuhost is not an AArch64 ELF' >&2; exit 1; }
+          [[ "$tool_header" == *'Machine: '*AArch64* ]] || { echo 'oneios-tool is not an AArch64 ELF' >&2; exit 1; }
+          [[ "$xnuhost_dynamic" == *'There is no dynamic section'* ]] || { echo 'xnuhost is not statically linked' >&2; exit 1; }
+          [[ "$tool_program" == *'/system/bin/linker64'* ]] || { echo 'oneios-tool does not use Android linker64' >&2; exit 1; }
           (cd "$out/bin" && sha256sum xnuhost oneios-tool > SHA256SUMS)
           cargo run --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool -- \
             package manifest "$out" 0.1.0 "$GITHUB_SHA" 0 "$(cat runtime/package/min-oneos-fork)" 0
