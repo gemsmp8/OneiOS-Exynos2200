@@ -52,6 +52,7 @@ jobs:
           export CC_aarch64_linux_android="$ndk/aarch64-linux-android30-clang"
           export AR_aarch64_linux_android="$ndk/llvm-ar"
           export NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$GITHUB_WORKSPACE/runtime/ndk-cc"
 
           CARGO_TARGET_DIR=runtime/target/android-static cargo build --locked --release \
             --manifest-path runtime/Cargo.toml --target aarch64-linux-android \
