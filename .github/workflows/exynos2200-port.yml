@@ -58,6 +58,7 @@ jobs:
             files=(
               "$swift_root/dispatch/dispatch.h"
               "$swift_root/Block/Block.h"
+              "$swift_root/os/generic_unix_base.h"
               "$swift_root/linux/libdispatch.so"
               "$swift_root/linux/libBlocksRuntime.so"
             )
@@ -69,17 +70,20 @@ jobs:
             swift_root="$RUNNER_TEMP/$swift_root"
             test -s "$swift_root/dispatch/dispatch.h"
             test -s "$swift_root/Block/Block.h"
+            test -s "$swift_root/os/generic_unix_base.h"
             test -s "$swift_root/linux/libdispatch.so"
             test -s "$swift_root/linux/libBlocksRuntime.so"
-            sudo install -d /usr/include/dispatch /usr/include/Block
+            sudo install -d /usr/include/dispatch /usr/include/Block /usr/include/os
             sudo cp -a "$swift_root/dispatch/." /usr/include/dispatch/
             sudo install -m 0644 "$swift_root/Block/Block.h" /usr/include/Block/Block.h
+            sudo cp -a "$swift_root/os/." /usr/include/os/
             sudo install -m 0644 "$swift_root/linux/libdispatch.so" /usr/lib/libdispatch.so
             sudo install -m 0644 "$swift_root/linux/libBlocksRuntime.so" /usr/lib/libBlocksRuntime.so
             sudo ldconfig
           fi
           test -s /usr/include/dispatch/dispatch.h
           test -s /usr/include/Block/Block.h
+          test -s /usr/include/os/generic_unix_base.h
           ldconfig -p | grep -F 'libdispatch.so' >/dev/null
           ldconfig -p | grep -F 'libBlocksRuntime.so' >/dev/null
       - name: Build hosted XNU for iOS 27.2.1 (24B156), without firmware inputs
