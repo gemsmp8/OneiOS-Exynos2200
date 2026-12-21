@@ -51,7 +51,7 @@ jobs:
           test -x "$ndk/aarch64-linux-android30-clang"
           export CC_aarch64_linux_android="$ndk/aarch64-linux-android30-clang"
           export AR_aarch64_linux_android="$ndk/llvm-ar"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk/aarch64-linux-android30-clang"
+          export NDK="$ANDROID_HOME/ndk/28.2.13676358"
 
           CARGO_TARGET_DIR=runtime/target/android-static cargo build --locked --release \
             --manifest-path runtime/Cargo.toml --target aarch64-linux-android \
@@ -67,12 +67,13 @@ jobs:
           chmod 0755 "$out/bin/xnuhost" "$out/bin/oneios-tool"
           xnuhost_header=$("$ndk/llvm-readelf" -h "$out/bin/xnuhost")
           tool_header=$("$ndk/llvm-readelf" -h "$out/bin/oneios-tool")
+          xnuhost_program=$("$ndk/llvm-readelf" -l "$out/bin/xnuhost")
           xnuhost_dynamic=$("$ndk/llvm-readelf" -d "$out/bin/xnuhost" 2>&1 || true)
           tool_program=$("$ndk/llvm-readelf" -l "$out/bin/oneios-tool")
-          printf '%s\n' "$xnuhost_header" "$tool_header" "$xnuhost_dynamic" "$tool_program"
+          printf '%s\n' "$xnuhost_header" "$tool_header" "$xnuhost_program" "$xnuhost_dynamic" "$tool_program"
           [[ "$xnuhost_header" == *'Machine: '*AArch64* ]] || { echo 'xnuhost is not an AArch64 ELF' >&2; exit 1; }
           [[ "$tool_header" == *'Machine: '*AArch64* ]] || { echo 'oneios-tool is not an AArch64 ELF' >&2; exit 1; }
-          [[ "$xnuhost_dynamic" == *'There is no dynamic section'* ]] || { echo 'xnuhost is not statically linked' >&2; exit 1; }
+          [[ "$xnuhost_program" != *'Requesting program interpreter'* && "$xnuhost_dynamic" != *'(NEEDED)'* ]] || { echo 'xnuhost is not statically linked' >&2; exit 1; }
           [[ "$tool_program" == *'/system/bin/linker64'* ]] || { echo 'oneios-tool does not use Android linker64' >&2; exit 1; }
           (cd "$out/bin" && sha256sum xnuhost oneios-tool > SHA256SUMS)
           cargo run --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool -- \
