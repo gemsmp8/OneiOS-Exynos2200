@@ -41,8 +41,16 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             clang lld llvm git make cmake ninja-build python3 flex bison m4 autoconf automake \
-            pkg-config libncurses-dev libbsd-dev uuid-dev libdispatch-dev libblocksruntime-dev \
-            csh pax dsymutil
+            pkg-config libncurses-dev libbsd-dev uuid-dev libblocksruntime-dev csh pax swiftlang
+          if ! command -v dsymutil >/dev/null 2>&1 && ! command -v llvm-dsymutil >/dev/null 2>&1; then
+            echo '::error::Neither dsymutil nor llvm-dsymutil is available from the Ubuntu LLVM packages'
+            exit 1
+          fi
+          if ! command -v dsymutil >/dev/null 2>&1 && command -v llvm-dsymutil >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/xnu-tools"
+            ln -s "$(command -v llvm-dsymutil)" "$RUNNER_TEMP/xnu-tools/dsymutil"
+            echo "$RUNNER_TEMP/xnu-tools" >> "$GITHUB_PATH"
+          fi
       - name: Build hosted XNU for iOS 27.2.1 (24B156), without firmware inputs
         timeout-minutes: 90
         env:
