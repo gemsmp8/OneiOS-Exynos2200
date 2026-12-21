@@ -55,9 +55,9 @@ jobs:
             swift_url=https://download.swift.org/swift-6.2.1-release/ubuntu2404/swift-6.2.1-RELEASE/swift-6.2.1-RELEASE-ubuntu24.04.tar.gz
             curl --fail --location --retry 3 "$swift_url" --output "$RUNNER_TEMP/swift.tar.gz"
             mkdir -p "$RUNNER_TEMP/swift/usr"
-            tar -tzf "$RUNNER_TEMP/swift.tar.gz" | awk '/^swift-6\.2\.1-RELEASE-ubuntu24\.04\/usr\/lib\/swift\/(dispatch\/|Block\/|linux\/lib(dispatch|BlocksRuntime)\.so)/ {print}' > "$RUNNER_TEMP/swift-files"
+            tar -tzf "$RUNNER_TEMP/swift.tar.gz" | awk '/\/dispatch\// || /\/Block\// || /\/linux\/lib(dispatch|BlocksRuntime)\.so$/ {print}' > "$RUNNER_TEMP/swift-files"
             test -s "$RUNNER_TEMP/swift-files"
-            tar -xzf "$RUNNER_TEMP/swift.tar.gz" -C "$RUNNER_TEMP/swift/usr" --strip-components=2 -T "$RUNNER_TEMP/swift-files"
+            tar -xzf "$RUNNER_TEMP/swift.tar.gz" -C "$RUNNER_TEMP/swift" --strip-components=1 -T "$RUNNER_TEMP/swift-files"
             echo "CPPFLAGS=-I$RUNNER_TEMP/swift/usr/lib/swift -I$RUNNER_TEMP/swift/usr/lib/swift/Block" >> "$GITHUB_ENV"
             echo "LDFLAGS=-L$RUNNER_TEMP/swift/usr/lib/swift/linux -Wl,-rpath,$RUNNER_TEMP/swift/usr/lib/swift/linux" >> "$GITHUB_ENV"
           fi
