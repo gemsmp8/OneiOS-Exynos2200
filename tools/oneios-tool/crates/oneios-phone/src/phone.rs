@@ -398,7 +398,7 @@ fn verify_local_sums(inventory: &std::path::Path, base: &std::path::Path) -> Res
             valid = false;
             continue;
         }
-        let actual = format!("{digest:x}");
+        let actual = format!("{:x}", digest.finalize());
         if !actual.eq_ignore_ascii_case(expected) {
             valid = false;
             missing.push(path);
