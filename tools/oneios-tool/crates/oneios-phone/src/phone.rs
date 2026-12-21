@@ -99,6 +99,59 @@ pub fn status(adb: &Adb) -> Result<()> {
     Ok(())
 }
 
+/// Read-only, fail-closed audit for the first S22 hosted-XNU experiment. It deliberately does not start xnuhost.
+pub fn runtime_preflight(adb: &Adb) -> Result<()> {
+    adb.need_root()?;
+    let script = format!("set +e\n\
+echo '@@MODEL '$(getprop ro.product.model)\n\
+echo '@@DEVICE '$(getprop ro.product.device)\n\
+echo '@@SOC '$(getprop ro.soc.model)\n\
+echo '@@SDK '$(getprop ro.build.version.sdk)\n\
+echo '@@ROOT '$(id -u)' '$(getprop ro.su.version)\n\
+echo '@@HOST '$(/data/local/tmp/oneios/runtime/bin/xnuhost --host-info 2>&1)\n\
+for f in runtime/bin/xnuhost runtime/bin/oneios-tool runtime.json image/manifest.json image/kernel.kc config/xnuhost.conf; do case "$f" in runtime.json) p={STAGE}/runtime/runtime.json;; *) p={STAGE}/$f;; esac; if [ -f \"$p\" ]; then echo \"@@FILE $f present $(stat -c %a \"$p\" 2>/dev/null) $(stat -c %s \"$p\" 2>/dev/null)\"; else echo \"@@FILE $f missing\"; fi; done\n\
+if [ -x {STAGE}/runtime/bin/xnuhost ]; then echo '@@EXEC xnuhost yes'; else echo '@@EXEC xnuhost no'; fi\n\
+echo '@@MEM '$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)\n\
+echo '@@SPACE'; df -Pk {STAGE} 2>/dev/null\n\
+echo '@@CONF_BEGIN'; for f in {STAGE}/config/xnuhost.conf {STAGE}/image/xnuhost.conf {STAGE}/image/overlay/userland/xnuhost.conf; do [ -f \"$f\" ] && cat \"$f\"; done; echo '@@CONF_END'\n\
+echo '@@MANIFEST'; cat {STAGE}/image/manifest.json 2>/dev/null\n\
+echo '@@SHA'; sha256sum {STAGE}/image/kernel.kc 2>/dev/null\n\
+echo '@@IMAGE_SUM_CHECK'; (cd {STAGE} && sha256sum -c image.sha256 2>&1)\n\
+echo '@@RUNTIME_CONF'; cat {STAGE}/runtime.conf 2>/dev/null\n\
+echo '@@RUNNING '$(pidof xnuhost 2>/dev/null)\n");
+    let result = adb.root(&script)?;
+    println!("S22 hosted-XNU preflight (read-only; no guest started)");
+    println!("{}", result.out.trim());
+    if result.status != 0 { bail!("phone preflight command failed with status {}", result.status); }
+    let field = |key: &str| result.out.lines().find_map(|line| line.strip_prefix(key)).unwrap_or("").trim();
+    let model_ok = field("@@MODEL ") == "SM-S901B";
+    let device_ok = field("@@DEVICE ") == "r0s";
+    let soc_ok = field("@@SOC ") == "s5e9925";
+    let root_ok = field("@@ROOT ").starts_with("0 ");
+    let host_ok = field("@@HOST ").contains("galaxy-s22-exynos");
+    let exe_ok = field("@@EXEC ") == "xnuhost yes";
+    let has_file = |name: &str| result.out.lines().any(|line| line.starts_with(&format!("@@FILE {name} present ")));
+    let meta_ok = has_file("runtime.json") && has_file("runtime/bin/xnuhost");
+    let manifest_ok = has_file("image/manifest.json") && has_file("image/kernel.kc");
+    let image_sum_ok = result.out.lines().any(|line| line.contains("@@IMAGE_SUM_CHECK"))
+        && result.out.lines().any(|line| line.contains("kernel.kc: OK"));
+    let conf = result.out.split("@@CONF_BEGIN").nth(1).and_then(|s| s.split("@@CONF_END").next()).unwrap_or("");
+    let gpu_ok = conf.lines().any(|l| l.trim() == "gpu=2d");
+    let hosted_ok = conf.lines().any(|l| l.trim() == "session-mode=hosted") || field("@@HOST ").contains("session-mode=hosted");
+    let takeover_ok = !conf.lines().any(|l| l.trim() == "session-mode=takeover") && hosted_ok;
+    for (name, ok) in [("identity model", model_ok), ("identity codename", device_ok), ("identity SoC", soc_ok),
+        ("KernelSU root uid", root_ok), ("runtime host profile", host_ok), ("runtime executable", exe_ok),
+        ("runtime metadata", meta_ok), ("staged iOS image and kernel", manifest_ok), ("kernel checksum inventory", image_sum_ok),
+        ("gpu=2d", gpu_ok), ("hosted XNU and takeover disabled", takeover_ok)] {
+        println!("check {name}: {}", if ok { "PASS" } else { "FAIL/UNCONFIRMED" });
+    }
+    if !model_ok || !device_ok || !soc_ok || !root_ok || !host_ok || !exe_ok || !meta_ok || !manifest_ok || !image_sum_ok || !gpu_ok || !takeover_ok {
+        bail!("runtime preflight is not ready; resolve each FAIL/UNCONFIRMED check above (no guest was started)");
+    }
+    println!("milestone: preflight only; no XNU initialization attempted");
+    Ok(())
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct LayoutProbe {
     treble_standalone: bool,

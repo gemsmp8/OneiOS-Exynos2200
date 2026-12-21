@@ -78,6 +78,8 @@ pub enum Command {
         #[arg(long, value_name = "SECONDS", num_args = 0..=1, default_missing_value = "5")]
         watch: Option<u64>,
     },
+    /// Read-only audit of the S22's staged hosted-XNU runtime and iOS image; never starts a guest
+    RuntimePreflight,
     /// Read-only screen-off case, battery, CPU and suspend metrics as TSV (five seconds between samples)
     Standby {
         /// Short label attached to every row (ASCII letters, digits, hyphens or underscores)
@@ -769,6 +771,7 @@ pub fn main(cli: Cli) -> i32 {
         Command::SparseWrite { out, gunzip, expect_size } => phone::sparse_write(&out, gunzip, expect_size),
         Command::Standby { label, count } => Adb::connect(serial).and_then(|adb| standby::run(&adb, &label, count)),
         Command::Status { watch: None } => Adb::connect(serial).and_then(|adb| phone::status(&adb)),
+        Command::RuntimePreflight => Adb::connect(serial).and_then(|adb| phone::runtime_preflight(&adb)),
         Command::Status { watch: Some(seconds) } => Adb::connect(serial).and_then(|adb| {
             log::catch_stop();
             loop {
