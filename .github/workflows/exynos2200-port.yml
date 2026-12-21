@@ -35,6 +35,48 @@ jobs:
           sh -n scripts/port/diagnose-exynos2200.sh
           python3 -m json.tool devices.json >/dev/null
           git diff --check
+      - name: Install Linux hosted XNU build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm git make cmake ninja-build python3 flex bison m4 autoconf automake \
+            pkg-config libncurses-dev libbsd-dev uuid-dev libdispatch-dev libblocksruntime-dev \
+            csh pax dsymutil
+      - name: Build hosted XNU for iOS 27.2.1 (24B156), without firmware inputs
+        timeout-minutes: 90
+        env:
+          JOBS: '2'
+          CARGO_INCREMENTAL: '0'
+          ONEIOS_OS_PROFILE: ios-27.2.1-24B156
+        run: |
+          set -euo pipefail
+          CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --release --locked \
+            --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
+          tools/oneios-tool/target/release/oneios-tool kernel hosted-build \
+            --root "$GITHUB_WORKSPACE" --name ci-exynos2200 --profile ios-27.2.1-24B156 \
+            --jobs 2 --crypto source --tool "$GITHUB_WORKSPACE/tools/oneios-tool/target/release/oneios-tool"
+          test -s out/kernel/current-hosted-ci-exynos2200/xnu.macho
+          file out/kernel/current-hosted-ci-exynos2200/xnu.macho
+          mkdir -p out/exynos2200/xnu-logs
+          cp out/kernel-hosted-ci-exynos2200-24B156/unixnu/oneios/ios-27.2.1-24B156/oneios_hosted/logs/* \
+            out/exynos2200/xnu-logs/ 2>/dev/null || true
+          cp out/kernel/current-hosted-ci-exynos2200/xnu.macho \
+            out/exynos2200/xnu.macho
+          cp out/kernel/current-hosted-ci-exynos2200/xnu.macho.build.json \
+            out/exynos2200/xnu.macho.build.json
+          sha256sum out/exynos2200/xnu.macho > out/exynos2200/xnu.macho.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: oneios-exynos2200-hosted-xnu-24B156
+          path: |
+            out/exynos2200/xnu.macho
+            out/exynos2200/xnu.macho.build.json
+            out/exynos2200/xnu.macho.sha256
+            out/exynos2200/xnu-logs/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Set up Android ARM64 Rust toolchain
         run: |
           set -euo pipefail
