@@ -109,13 +109,23 @@ jobs:
           test -s out/kernel/current-hosted-ci-exynos2200/xnu.macho
           file out/kernel/current-hosted-ci-exynos2200/xnu.macho
           mkdir -p out/exynos2200/xnu-logs
-          cp out/kernel-hosted-ci-exynos2200-24B156/unixnu/oneios/ios-27.2.1-24B156/oneios_hosted/logs/* \
-            out/exynos2200/xnu-logs/ 2>/dev/null || true
           cp out/kernel/current-hosted-ci-exynos2200/xnu.macho \
             out/exynos2200/xnu.macho
           cp out/kernel/current-hosted-ci-exynos2200/xnu.macho.build.json \
             out/exynos2200/xnu.macho.build.json
           sha256sum out/exynos2200/xnu.macho > out/exynos2200/xnu.macho.sha256
+      - name: Collect hosted XNU diagnostics
+        if: always()
+        run: |
+          set -euo pipefail
+          log_root=out/kernel-hosted-ci-exynos2200/unixnu/oneios/ios-27.2.1-24B156/oneios_hosted/logs
+          if [ -d "$log_root" ]; then
+            mkdir -p out/exynos2200/xnu-logs
+            cp -a "$log_root"/. out/exynos2200/xnu-logs/
+            find out/exynos2200/xnu-logs -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
+          else
+            echo "Hosted XNU log directory not created: $log_root"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
