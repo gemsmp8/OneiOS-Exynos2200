@@ -5,6 +5,7 @@
 //! DriverKit and its crypto subdirectory come from `UNIXNU_DRIVERKIT_TAG` (default xnu-10063.121.3), TrustCache
 //! from `UNIXNU_TRUSTCACHE_TAG` (default xnu-8796.101.5). Downloads are checked against GitHub's Git blob SHA-1,
 //! recorded with their SHA-256, and merged into `.cache/sources/xnu-restored-headers.json` in a stable order.
+//! Committed manifests pin the header lists to immutable Apple XNU commits, avoiding the GitHub directory API.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -22,6 +23,11 @@ use sha1::{Digest as _, Sha1};
 const DRIVERKIT_TAG: &str = "xnu-10063.121.3";
 const TRUSTCACHE_TAG: &str = "xnu-8796.101.5";
 const API_ROOT: &str = "https://api.github.com/repos/apple-oss-distributions/xnu/contents";
+const DRIVERKIT_COMMIT: &str = "2c2f96dc2b9a4408a43d3150ae9c105355ca3daa";
+const TRUSTCACHE_COMMIT: &str = "aca3beaa3dfbd42498b42c5e5ce20a938e6554e5";
+const DRIVERKIT_MANIFEST: &str = include_str!("../data/xnu-10063.121.3/driverkit.json");
+const CRYPTO_MANIFEST: &str = include_str!("../data/xnu-10063.121.3/crypto.json");
+const TRUSTCACHE_MANIFEST: &str = include_str!("../data/xnu-8796.101.5/trustcache.json");
 
 #[derive(Clone, Debug)]
 struct Entry {
@@ -282,34 +288,46 @@ fn prepare_with_fetch(
     Ok(Summary { driverkit: driverkit_records.len(), trustcache: trust_records.len() })
 }
 
-fn token_for<'a>(url: &str, token: Option<&'a str>) -> Option<&'a str> {
-    let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next())?;
-    matches!(host, "api.github.com" | "raw.githubusercontent.com").then_some(token).flatten()
-}
-
-fn http_fetch(token: Option<String>) -> impl Fn(&str) -> Result<Vec<u8>> + Sync {
+fn http_fetch() -> impl Fn(&str) -> Result<Vec<u8>> + Sync {
     move |url| {
+        // Existing cache keys are fulfilled from checked-in manifests; only immutable raw file URLs use the network.
+        if url == format!("{API_ROOT}/iokit/DriverKit?ref={DRIVERKIT_TAG}") {
+            return Ok(DRIVERKIT_MANIFEST.as_bytes().to_vec());
+        }
+        if url == format!("{API_ROOT}/iokit/DriverKit/crypto?ref={DRIVERKIT_TAG}") {
+            return Ok(CRYPTO_MANIFEST.as_bytes().to_vec());
+        }
+        if url == format!("{API_ROOT}/EXTERNAL_HEADERS/TrustCache?ref={TRUSTCACHE_TAG}") {
+            return Ok(TRUSTCACHE_MANIFEST.as_bytes().to_vec());
+        }
         let agent = ureq::AgentBuilder::new()
             .user_agent("unixnu-prepare-xnu-source")
             .timeout(Duration::from_secs(60))
-            // Do not forward a GitHub bearer token to a redirect's different host.
             .redirects(0)
             .build();
         for attempt in 0..4 {
-            let mut request = agent.get(url);
-            if let Some(token) = token_for(url, token.as_deref()) {
-                request = request.set("Authorization", &format!("Bearer {token}"));
-            }
-            let result = match request.call() {
+            let result = match agent.get(url).call() {
                 Ok(response) => {
                     let mut data = Vec::new();
                     response.into_reader().read_to_end(&mut data).with_context(|| format!("read {url}")).map(|_| data)
                 }
-                Err(error) => Err(anyhow!("{url}: {error}")),
+                Err(ureq::Error::Status(code, response)) => {
+                    let retryable = code == 429 || (500..=599).contains(&code);
+                    let headers = ["retry-after", "x-ratelimit-remaining", "x-ratelimit-reset", "x-github-request-id"]
+                        .iter()
+                        .filter_map(|name| response.header(name).map(|value| format!("{name}={value}")))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let mut body = String::new();
+                    let _ = response.into_reader().take(2048).read_to_string(&mut body);
+                    let detail = format!("HTTP {code}{}; body: {}", if headers.is_empty() { String::new() } else { format!(" ({headers})") }, body.trim());
+                    if retryable { Err(anyhow!("{url}: {detail}")) } else { return Err(anyhow!("{url}: {detail}")); }
+                }
+                Err(error) => Err(anyhow!("{url}: network error: {error}")),
             };
             match result {
                 Ok(data) => return Ok(data),
-                Err(error) if attempt == 3 => return Err(error),
+                Err(error) if attempt == 3 => return Err(error.context(format!("after 4 bounded attempts for {url}"))),
                 Err(_) => job::nap(Duration::from_secs(1 << attempt))
                     .map_err(|stop| anyhow!("download retry stopped: {stop}"))?,
             }
@@ -344,16 +362,17 @@ fn requested_jobs() -> Result<usize> {
 }
 
 pub fn prepare(tree: &Path, jobs: usize) -> Result<Summary> {
-    let token = std::env::var("GITHUB_TOKEN")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .or_else(|| std::env::var("GH_TOKEN").ok().filter(|value| !value.is_empty()));
+    let driverkit_tag = env_or("UNIXNU_DRIVERKIT_TAG", DRIVERKIT_TAG);
+    let trust_tag = env_or("UNIXNU_TRUSTCACHE_TAG", TRUSTCACHE_TAG);
+    if driverkit_tag != DRIVERKIT_TAG || trust_tag != TRUSTCACHE_TAG {
+        bail!("no checked-in Apple header manifest for {driverkit_tag} / {trust_tag}; available pins are {DRIVERKIT_TAG} ({DRIVERKIT_COMMIT}) / {TRUSTCACHE_TAG} ({TRUSTCACHE_COMMIT})");
+    }
     prepare_with_fetch(
         tree,
-        &env_or("UNIXNU_DRIVERKIT_TAG", DRIVERKIT_TAG),
-        &env_or("UNIXNU_TRUSTCACHE_TAG", TRUSTCACHE_TAG),
+        &driverkit_tag,
+        &trust_tag,
         jobs,
-        &http_fetch(token),
+        &http_fetch(),
     )
 }
 
@@ -384,12 +403,26 @@ mod tests {
     }
 
     #[test]
-    fn blob_hash_and_token_scope_match_the_source_contract() {
+    fn blob_hash_matches_git_object_format() {
         assert_eq!(git_blob_sha1(b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a");
-        assert_eq!(token_for("https://api.github.com/x", Some("secret")), Some("secret"));
-        assert_eq!(token_for("https://raw.githubusercontent.com/x", Some("secret")), Some("secret"));
-        assert_eq!(token_for("https://example.com/api.github.com", Some("secret")), None);
-        assert_eq!(token_for("http://api.github.com/x", Some("secret")), None);
+    }
+
+    #[test]
+    fn pinned_manifests_use_immutable_commits_and_blob_hashes() {
+        for (manifest, commit, minimum) in [
+            (DRIVERKIT_MANIFEST, DRIVERKIT_COMMIT, 10),
+            (CRYPTO_MANIFEST, DRIVERKIT_COMMIT, 1),
+            (TRUSTCACHE_MANIFEST, TRUSTCACHE_COMMIT, 1),
+        ] {
+            let value = parse_bytes(manifest.as_bytes(), "pinned Apple header manifest").unwrap();
+            let entries = entry_list(&value, "").unwrap();
+            assert!(entries.len() >= minimum);
+            for entry in entries {
+                assert!(entry.download_url.contains(&format!("/xnu/{commit}/")), "{}", entry.download_url);
+                assert_eq!(entry.git_blob.len(), 40);
+                assert!(entry.git_blob.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            }
+        }
     }
 
     #[test]

@@ -153,12 +153,15 @@ fixup, the post-link source seal, the original-corecrypto symbol audit and the f
 both in UniXNU's link step and after hosted fixup.
 
 `oneios-tool kernel prepare-xnu-source` replaces `prepare-xnu-source.py` at both UniXNU call sites. It restores
-DriverKit, DriverKit/crypto and TrustCache headers, uses `UNIXNU_DRIVERKIT_TAG` / `UNIXNU_TRUSTCACHE_TAG`, caches
-the GitHub contents responses, retries each transfer four times with a 60-second timeout, verifies Git blob SHA-1,
-and records SHA-256. `GITHUB_TOKEN` or `GH_TOKEN` is sent only to `api.github.com` and
-`raw.githubusercontent.com`. Downloads use at most 16 workers and report files/s and ETA through the job progress
-API as well as the preparer's text stream. Existing headers are left alone. New records retain source-list order,
-not transfer-completion order; merging an existing record keeps its first position and replaces its value.
+DriverKit, DriverKit/crypto and TrustCache headers from checked-in manifests pinned to Apple's immutable XNU
+commits (`2c2f96dc2b9a4408a43d3150ae9c105355ca3daa` and
+`aca3beaa3dfbd42498b42c5e5ce20a938e6554e5`). The manifests preserve the existing tags and each downloaded file is
+verified against its Git blob SHA-1 before it is written; SHA-256 is recorded as well. This avoids GitHub's
+directory-listing API and requires no token on a fresh Actions runner. Unknown tag overrides fail clearly instead
+of silently using a different source. Raw downloads use at most 16 workers, a 60-second timeout, and four bounded
+attempts for network errors, HTTP 429, and HTTP 5xx; permanent HTTP errors include response headers and a bounded
+body excerpt. Existing headers are left alone. New records retain source-list order, not transfer-completion order;
+merging an existing record keeps its first position and replaces its value.
 
 No repo-owned Python remains in this hosted path. The remaining invocations are all in the pinned upstream compiler
 build systems, which are not reimplemented here:

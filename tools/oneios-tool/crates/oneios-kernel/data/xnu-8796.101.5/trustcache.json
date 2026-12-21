@@ -1,0 +1,32 @@
+[
+  {
+    "name": "API.h",
+    "sha": "d13cddf36560638696223559c210797fa0442f5d",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/aca3beaa3dfbd42498b42c5e5ce20a938e6554e5/EXTERNAL_HEADERS/TrustCache/API.h",
+    "type": "file"
+  },
+  {
+    "name": "RawTypes.h",
+    "sha": "16b684e219975b21f954813cad13bc243d2f6fe0",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/aca3beaa3dfbd42498b42c5e5ce20a938e6554e5/EXTERNAL_HEADERS/TrustCache/RawTypes.h",
+    "type": "file"
+  },
+  {
+    "name": "Return.h",
+    "sha": "440a53c4f85a025155a9ac408b4f31acf04089d8",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/aca3beaa3dfbd42498b42c5e5ce20a938e6554e5/EXTERNAL_HEADERS/TrustCache/Return.h",
+    "type": "file"
+  },
+  {
+    "name": "Types.h",
+    "sha": "f3412f3869c69d1d2e40a0f8883aa9e3f5b3c7ae",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/aca3beaa3dfbd42498b42c5e5ce20a938e6554e5/EXTERNAL_HEADERS/TrustCache/Types.h",
+    "type": "file"
+  },
+  {
+    "name": "TypesConfig.h",
+    "sha": "d93e8b09336ea508a968c563f2b2483e074e3cd4",
+    "download_url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/aca3beaa3dfbd42498b42c5e5ce20a938e6554e5/EXTERNAL_HEADERS/TrustCache/TypesConfig.h",
+    "type": "file"
+  }
+]
