@@ -170,8 +170,13 @@ pub fn runtime_preflight_local() -> Result<()> {
 
     let stage = Path::new(STAGE);
     let prop = |name: &str| -> String {
-        Command::new("getprop").arg(name).output().ok().filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+        Command::new("getprop")
+            .arg(name)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
     };
     let model = prop("ro.product.model");
     let device = prop("ro.product.device");
@@ -180,13 +185,9 @@ pub fn runtime_preflight_local() -> Result<()> {
     let xnuhost = stage.join("runtime/bin/xnuhost");
     let tool = stage.join("runtime/bin/oneios-tool");
     let host_result = Command::new(&xnuhost).arg("--host-info").output();
-    let host_info = host_result
-        .as_ref()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default();
-    let host_ok =
-        host_result.is_ok_and(|o| o.status.success()) && host_info.contains("galaxy-s22-exynos");
+    let host_info =
+        host_result.as_ref().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let host_ok = host_result.is_ok_and(|o| o.status.success()) && host_info.contains("galaxy-s22-exynos");
 
     let mut checks: Vec<(&str, bool)> = vec![
         ("identity model SM-S901B", model == "SM-S901B"),
@@ -201,30 +202,19 @@ pub fn runtime_preflight_local() -> Result<()> {
 
     let mut problems = Vec::new();
     for (label, sums_path, base) in [
-        (
-            "runtime binaries",
-            stage.join("runtime/bin/SHA256SUMS"),
-            stage.join("runtime/bin"),
-        ),
+        ("runtime binaries", stage.join("runtime/bin/SHA256SUMS"), stage.join("runtime/bin")),
         ("iOS image", stage.join("image.sha256"), stage.join("image")),
     ] {
-        let check_name = if label == "runtime binaries" {
-            "runtime SHA-256 checksums"
-        } else {
-            "iOS image SHA-256 inventory"
-        };
+        let check_name =
+            if label == "runtime binaries" { "runtime SHA-256 checksums" } else { "iOS image SHA-256 inventory" };
         match verify_local_sums(&sums_path, &base) {
             Ok((true, missing)) => {
                 checks.push((check_name, true));
-                problems.extend(
-                    missing.into_iter().map(|p| format!("missing {label} file: {}", p.display())),
-                );
+                problems.extend(missing.into_iter().map(|p| format!("missing {label} file: {}", p.display())));
             }
             Ok((false, missing)) => {
                 checks.push((check_name, false));
-                problems.extend(
-                    missing.into_iter().map(|p| format!("missing {label} file: {}", p.display())),
-                );
+                problems.extend(missing.into_iter().map(|p| format!("missing {label} file: {}", p.display())));
             }
             Err(error) => {
                 checks.push((check_name, false));
@@ -232,14 +222,12 @@ pub fn runtime_preflight_local() -> Result<()> {
             }
         }
     }
-    let runtime_inventory =
-        fs::read_to_string(stage.join("runtime/bin/SHA256SUMS")).unwrap_or_default();
+    let runtime_inventory = fs::read_to_string(stage.join("runtime/bin/SHA256SUMS")).unwrap_or_default();
     let runtime_names: std::collections::BTreeSet<_> = runtime_inventory
         .lines()
         .filter_map(|line| line.split_once("  ").map(|(_, path)| path.trim()))
         .collect();
-    let runtime_rows_ok =
-        runtime_names.contains("xnuhost") && runtime_names.contains("oneios-tool");
+    let runtime_rows_ok = runtime_names.contains("xnuhost") && runtime_names.contains("oneios-tool");
     checks.push(("runtime checksum entries cover both binaries", runtime_rows_ok));
     if !runtime_rows_ok {
         problems.push("runtime SHA256SUMS must include xnuhost and oneios-tool".into());
@@ -260,9 +248,8 @@ pub fn runtime_preflight_local() -> Result<()> {
     let manifest_ok = manifest.is_file() && kernel.is_file() && chunks.is_file();
     checks.push(("staged iOS image manifest and kernel", manifest_ok));
     let mut image_components_ok = manifest_ok;
-    let image_sum_map = fs::read_to_string(stage.join("image.sha256"))
-        .map(|text| parse_image_sums(&text))
-        .unwrap_or_default();
+    let image_sum_map =
+        fs::read_to_string(stage.join("image.sha256")).map(|text| parse_image_sums(&text)).unwrap_or_default();
     if let Ok(text) = fs::read_to_string(&manifest) {
         match json::parse(&text) {
             Ok(value) => match manifest_entries(&value) {
@@ -276,12 +263,8 @@ pub fn runtime_preflight_local() -> Result<()> {
                             let path = stage.join("image").join(rel);
                             match fs::metadata(&path) {
                                 Ok(metadata) if metadata.is_file() => {
-                                    if metadata.len() != size
-                                        || image_sum_map.get(&relative) != Some(&hash)
-                                    {
-                                        problems.push(format!(
-                                            "manifest/checksum mismatch: image/{relative}"
-                                        ));
+                                    if metadata.len() != size || image_sum_map.get(&relative) != Some(&hash) {
+                                        problems.push(format!("manifest/checksum mismatch: image/{relative}"));
                                         image_components_ok = false;
                                     }
                                 }
@@ -311,11 +294,7 @@ pub fn runtime_preflight_local() -> Result<()> {
     checks.push(("all manifest-listed iOS image/firmware components", image_components_ok));
 
     let mut configs = Vec::new();
-    for rel in [
-        "config/xnuhost.conf",
-        "image/xnuhost.conf",
-        "image/overlay/userland/xnuhost.conf",
-    ] {
+    for rel in ["config/xnuhost.conf", "image/xnuhost.conf", "image/overlay/userland/xnuhost.conf"] {
         if let Ok(text) = fs::read_to_string(stage.join(rel)) {
             configs.push(text);
         }
@@ -334,10 +313,7 @@ pub fn runtime_preflight_local() -> Result<()> {
     checks.push(("takeover=false", takeover_off));
 
     println!("S22 Android-native runtime preflight (read-only; no guest started)");
-    println!(
-        "host: model={model} device={device} soc={soc} sdk={}",
-        prop("ro.build.version.sdk")
-    );
+    println!("host: model={model} device={device} soc={soc} sdk={}", prop("ro.build.version.sdk"));
     for (label, ok) in &checks {
         println!("check {label}: {}", if *ok { "PASS" } else { "FAIL" });
     }
@@ -345,9 +321,7 @@ pub fn runtime_preflight_local() -> Result<()> {
         println!("missing/invalid: {problem}");
     }
     if checks.iter().any(|(_, ok)| !ok) {
-        bail!(
-            "runtime preflight is not ready; resolve the failed checks above (no guest was started)"
-        );
+        bail!("runtime preflight is not ready; resolve the failed checks above (no guest was started)");
     }
     Ok(())
 }
@@ -365,20 +339,12 @@ fn s22_safe_config(
     takeover_allowed: bool,
     host_match: bool,
 ) -> (bool, bool, bool) {
-    let values = |key: &str| {
-        config
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix(key))
-            .collect::<Vec<_>>()
-    };
+    let values = |key: &str| config.lines().filter_map(|line| line.trim().strip_prefix(key)).collect::<Vec<_>>();
     let gpu = values("gpu=");
     let mode = values("session-mode=");
     let gpu_ok = if gpu.is_empty() { profile_gpu_2d } else { gpu.iter().all(|v| *v == "2d") };
-    let hosted_ok = if mode.is_empty() {
-        profile_hosted && host_match
-    } else {
-        mode.iter().all(|v| *v == "hosted") && host_match
-    };
+    let hosted_ok =
+        if mode.is_empty() { profile_hosted && host_match } else { mode.iter().all(|v| *v == "hosted") && host_match };
     let takeover_off = !takeover_allowed && !mode.iter().any(|v| *v == "takeover") && hosted_ok;
     (gpu_ok, hosted_ok, takeover_off)
 }
@@ -389,15 +355,11 @@ fn executable_file(_path: &std::path::Path) -> bool {
 }
 
 /// Verify every `sha256sum` inventory row and return invalid/missing paths without following paths outside the stage.
-fn verify_local_sums(
-    inventory: &std::path::Path,
-    base: &std::path::Path,
-) -> Result<(bool, Vec<std::path::PathBuf>)> {
+fn verify_local_sums(inventory: &std::path::Path, base: &std::path::Path) -> Result<(bool, Vec<std::path::PathBuf>)> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     use std::path::Component;
-    let text = fs::read_to_string(inventory)
-        .with_context(|| format!("cannot read {}", inventory.display()))?;
+    let text = fs::read_to_string(inventory).with_context(|| format!("cannot read {}", inventory.display()))?;
     let mut missing = Vec::new();
     let mut valid = true;
     let mut rows = 0;
@@ -441,9 +403,14 @@ fn verify_local_sums(
             continue;
         }
         let actual = format!("{digest:x}");
-        if !actual.eq_ignore_ascii_case(expected) { valid = false; missing.push(path); }
+        if !actual.eq_ignore_ascii_case(expected) {
+            valid = false;
+            missing.push(path);
+        }
     }
-    if rows == 0 { valid = false; }
+    if rows == 0 {
+        valid = false;
+    }
     Ok((valid, missing))
 }
 
@@ -2001,10 +1968,7 @@ mod local_preflight_tests {
 
     #[test]
     fn local_checksum_preflight_rejects_path_escape_and_empty_inventory() {
-        let root = std::env::temp_dir().join(format!(
-            "oneios-preflight-path-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("oneios-preflight-path-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let inventory = root.join("SHA256SUMS");
@@ -2019,18 +1983,9 @@ mod local_preflight_tests {
     #[test]
     fn local_preflight_keeps_2d_hosted_and_takeover_disabled() {
         assert_eq!(s22_safe_config("", true, true, false, true), (true, true, true));
-        assert_eq!(
-            s22_safe_config("gpu=2d\nsession-mode=hosted\n", true, true, false, true),
-            (true, true, true)
-        );
-        assert_eq!(
-            s22_safe_config("gpu=auto\nsession-mode=hosted", true, true, false, true),
-            (false, true, true)
-        );
-        assert_eq!(
-            s22_safe_config("gpu=2d\nsession-mode=takeover", true, true, false, true),
-            (true, false, false)
-        );
+        assert_eq!(s22_safe_config("gpu=2d\nsession-mode=hosted\n", true, true, false, true), (true, true, true));
+        assert_eq!(s22_safe_config("gpu=auto\nsession-mode=hosted", true, true, false, true), (false, true, true));
+        assert_eq!(s22_safe_config("gpu=2d\nsession-mode=takeover", true, true, false, true), (true, false, false));
         assert_eq!(s22_safe_config("", true, true, false, false), (true, false, false));
     }
 }
