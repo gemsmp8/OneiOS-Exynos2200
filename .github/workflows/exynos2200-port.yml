@@ -42,7 +42,7 @@ jobs:
           test -x "$sdkmanager"
           yes | "$sdkmanager" --licenses >/dev/null || true
           "$sdkmanager" 'ndk;28.2.13676358'
-          rustup target add aarch64-linux-android
+          rustup target add aarch64-linux-android aarch64-unknown-none
       - name: Build and verify Android ARM64 runtime binaries
         run: |
           set -euo pipefail
