@@ -223,10 +223,8 @@ pub fn runtime_preflight_local() -> Result<()> {
         }
     }
     let runtime_inventory = fs::read_to_string(stage.join("runtime/bin/SHA256SUMS")).unwrap_or_default();
-    let runtime_names: std::collections::BTreeSet<_> = runtime_inventory
-        .lines()
-        .filter_map(|line| line.split_once("  ").map(|(_, path)| path.trim()))
-        .collect();
+    let runtime_names: std::collections::BTreeSet<_> =
+        runtime_inventory.lines().filter_map(|line| line.split_once("  ").map(|(_, path)| path.trim())).collect();
     let runtime_rows_ok = runtime_names.contains("xnuhost") && runtime_names.contains("oneios-tool");
     checks.push(("runtime checksum entries cover both binaries", runtime_rows_ok));
     if !runtime_rows_ok {
@@ -236,11 +234,9 @@ pub fn runtime_preflight_local() -> Result<()> {
     let manifest = stage.join("image/manifest.json");
     let kernel = stage.join("image/kernel.kc");
     let chunks = stage.join("image/kernel.kc.hashes");
-    for (name, path) in [
-        ("image/manifest.json", &manifest),
-        ("image/kernel.kc", &kernel),
-        ("image/kernel.kc.hashes", &chunks),
-    ] {
+    for (name, path) in
+        [("image/manifest.json", &manifest), ("image/kernel.kc", &kernel), ("image/kernel.kc.hashes", &chunks)]
+    {
         if !path.is_file() {
             problems.push(format!("required iOS image component missing: {name}"));
         }
