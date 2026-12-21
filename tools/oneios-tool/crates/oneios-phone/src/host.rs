@@ -248,7 +248,7 @@ pub const TABLE: &[HostDevice] = &[
         devices: &["r0s"],
         socs: &["s5e9925"],
         platforms: &["s5e9925"],
-        config: &["gpu=2d", "panel-fallback=1080x2340@120", "hw-backend-fallback=1"],
+        config: &["gpu=2d", "session-mode=hosted", "panel-fallback=1080x2340@120", "hw-backend-fallback=1"],
         env: &[],
         takeover: false,
     },
