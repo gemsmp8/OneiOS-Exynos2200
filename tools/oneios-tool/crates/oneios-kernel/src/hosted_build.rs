@@ -112,6 +112,12 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<()> {
 
 fn stage_sources(root: &Path, profile: &str) -> Result<PathBuf> {
     run_command(Command::new(root.join("kernel/fetch.sh")).current_dir(root), "kernel source fetch")?;
+    // The hosted HID archive consumes the pinned NativeHidInput source. It is a reference checkout rather than one
+    // of kernel/pins.sh's driver repositories; kernel/build-native-vm.sh uses this same setup helper.
+    run_command(
+        Command::new(root.join("scripts/setup/get-references.sh")).arg("NativeHidInput").current_dir(root),
+        "NativeHidInput source fetch",
+    )?;
     let unixnu = root.join("external/Droid-VM-UniXNU");
     for modules in [
         &["drivers/ArmCpu", "drivers/ArmDTPlatform", "kits/XnuPrelink"][..],
