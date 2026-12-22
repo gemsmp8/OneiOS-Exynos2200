@@ -2,6 +2,15 @@
 
 This experimental host profile is for the Exynos SM-S901B only. OneiOS's phone model data identifies the device as `r0s` with SoC `s5e9925`. Snapdragon S22 variants use different identities and are not matched.
 
+
+## Official GZD7 Samsung source audit (2026-12-22)
+
+The exact Samsung Android 16 base and `S901BXXSNGZD7` delta archives have now been supplied and inspected. Samsung's delta instructions specify applying the GZD7 kernel archive over the UIGYI7 base. Its 12 replacement files do not touch SGPU, DRM, or DMA-BUF heap paths. The resulting official source confirms that the Samsung system heap's dma-buf ops provide `.get_flags`, while the SGPU PRIME importer calls `dma_buf->ops->get_flags()` without a NULL or return-value check. The S5E9925 defconfig selects `CONFIG_DRM_SGPU=m` and `CONFIG_DMABUF_HEAPS_SAMSUNG_SYSTEM=y`, with the generic system heap disabled. This makes the intended Samsung system-heap → SGPU source pairing callback-compatible, but does not prove the installed `sgpu.ko` binary's provenance or make arbitrary DMA-BUF exporters safe.
+
+This also clarifies the implementation boundary: OneiOS must use and validate the phone's existing Samsung SGPU kernel module. The project work is the userspace DRM/AMDGPU UAPI client and its guest-facing renderer integration, not replacing Samsung's kernel driver. The existing renderer accepts driver name `sgpu` but its AMDGPU ioctl, device-info, ring, VM/BO, synchronization, and submission assumptions still require an S22-specific audit. Keep `gpu=2d`, `takeover=false`, and the fail-closed import probe. No phone operation, PRIME import, or GPU submission was performed.
+
+See [the official OSRC source audit](s22-gzd7-official-osrc-source-audit.md) for archive/source SHA-256 values, exact callback evidence, config details, and staged engineering gates. This section supersedes the earlier statements in this document that the official OSRC archives were unavailable; the installed module binary remains unverified.
+
 ## Current integration
 
 - Uses the existing iOS 27 image staging profiles (for example `profiles/ios-27.2.1-iPhone18,2.toml`). Those describe supported Apple guest firmware and are not Samsung host profiles.
