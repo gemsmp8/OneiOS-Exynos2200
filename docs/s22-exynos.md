@@ -6,8 +6,25 @@ This experimental host profile is for the Exynos SM-S901B only. OneiOS's phone m
 
 - Uses the existing iOS 27 image staging profiles (for example `profiles/ios-27.2.1-iPhone18,2.toml`). Those describe supported Apple guest firmware and are not Samsung host profiles.
 - Owner-provided rooted-device observations confirm SM-S901B / `r0s` / `s5e9925`, AMD Xclipse 920, SGPU `MarinerKMD_LSEV13` at `/sys/devices/platform/16e00000.sgpu`, `/dev/dri/renderD128` and `/dev/dri/renderD129`, `exynos-drm`, `/dev/dma_heap/system`, no `/dev/udmabuf`, and KernelSU root (`uid=0`). Vulkan extensions/features and memory imports were not measured.
-- Explicitly selects hosted XNU, `gpu=2d`, and `session-mode=hosted`; `takeover=false`. The 1080×2340@120 fallback remains because no panel modes were included in the observations.
+- Defaults to hosted XNU, `gpu=2d`, and `session-mode=hosted` with `takeover=false`. The panel fallback is 1080×2340 at 120 Hz.
 - Does not set `ram-heap=1` in the session profile. It changes guest RAM allocation even in a 2D session, and no S22 guest-memory run has validated its cost or limit. The setting is required by the existing SGPU renderer path on the A55, whose PRIME import faults on udmabuf. That A55-specific fault is not proof of the S22 KMD behavior.
+
+## Split DRM nodes
+
+The SM-S901B device report identifies `card0` as the Xclipse GPU (`16e00000.sgpu`) and `card1` as the
+`exynos-drm` display controller. `card1-DSI-1` reports `connected`, with a 1080×2340 panel rated up to
+120 Hz. `card1-DP-1` reports `unknown`.
+
+The Samsung direct KMS path previously opened `card0`, producing `display: no connected KMS connector` during
+the reported takeover. The S22 Exynos profile now shares the existing connected-panel discovery with Treble.
+Both direct KMS and the read-only panel-mode fallback use this selection. The fixture covers the reported split
+and checks that an external connector cannot win selection. KMS master acquisition and modesetting on the S22
+remain unverified on hardware.
+
+For a read-only DRM probe beside One UI, pass `/dev/dri/card1` to an already installed `displayctl drm`. In an
+authorized future takeover, the expected startup lines are `display: KMS sysfs card1-DSI-1 connected` and
+`display: selected KMS card /dev/dri/card1`. The subsequent `display: KMS 1080x2340@...` mode line verifies
+modesetting. Resource counts and connector status help identify a failure between those points.
 
 ## Radeon/AMDGPU compatibility findings
 
@@ -145,4 +162,4 @@ The APK uses application ID `com.fahadali.oneos`; an update over an existing ins
 
 The last two commands only collect logs. Avoid `oneios_switch.sh`, firmware staging commands, `xnuhost` session start, or any `--takeover` invocation during this validation.
 
-Enumerate input names with `getevent -lp` and brightness, battery, thermal, sensor, audio, Wi-Fi and Bluetooth services using read-only inspection. Do not copy A55/A56 sysfs names or enable amdgpu acceleration until confirmed on this model. Record Android and OneOS runtime logs for initialization, XNU startup, display/input, and return-to-Android checks. No device logs or boot result are currently available in this repository.
+Enumerate input names with `getevent -lp` and brightness, battery, thermal, sensor, audio, Wi-Fi and Bluetooth services using read-only inspection. Do not copy A55/A56 sysfs names or enable amdgpu acceleration until confirmed on this model. Record Android and OneOS runtime logs for initialization, XNU startup, display/input, and return-to-Android checks. The reported failure returned to One UI through `reboot,oneios-inplace-failsafe` before the guest started.

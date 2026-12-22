@@ -55,6 +55,37 @@ fn config(dir: &Path, mode: Mode, (w, h, hz): (u32, u32, u32), fallback: Option<
     c
 }
 
+#[test]
+fn kms_card_selection_on_split_exynos() {
+    in_child("kms_card_selection_on_split_exynos", "split-exynos", |dir| {
+        let put = |path: &str, value: &str| {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, value).unwrap();
+        };
+        put("dev/dri/card0", "");
+        put("dev/dri/card1", "");
+        put("sys/class/drm/card0-HDMI-A-1/status", "connected\n");
+        put("sys/class/drm/card1-DP-1/status", "unknown\n");
+        put("sys/class/drm/card1-DSI-1/status", "connected\n");
+        put("sys/class/drm/card1-DSI-1/modes", "1080x2340\n");
+
+        let mut c = Config::new();
+        let selected = |c: &Config| kms::open_display(c, dir.to_str().unwrap()).unwrap().1;
+        c.host = onebridges::hw::host_find("galaxy-s24-ultra").map(config::Host);
+        assert_eq!(selected(&c), "/dev/dri/card0");
+        c.host = onebridges::hw::host_find("galaxy-s22-exynos").map(config::Host);
+        assert!(!kms::treble_display(&c));
+        assert_eq!(selected(&c), "/dev/dri/card1");
+        c.host = None;
+        c.set("hw-backend-display", "treble").unwrap();
+        assert_eq!(selected(&c), "/dev/dri/card1");
+
+        put("sys/class/drm/card1-DSI-1/status", "disconnected\n");
+        assert_eq!(selected(&c), "/dev/dri/card0");
+    });
+}
+
 /// The helper: reports `report` (w, h, hz), then takes the hello: its frame's width, height, stride, format and the
 /// memfd's size.
 fn helper(path: PathBuf, report: (u32, u32, u32)) -> Option<(u32, u32, u32, u32, i64)> {

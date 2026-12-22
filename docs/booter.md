@@ -1970,7 +1970,7 @@ The `blk.rs` flush counts and times count every `fdatasync`, whichever side (vCP
      helper to connect and 8 s for the report, and only then makes the frame. The helper's `--takeover` asks for the
      panel's native mode first, so this is that mode, or the active one if surfaceflinger refused. The S24 Ultra in
      QHD+: 1440x3120 at 120 Hz.
-  3. The largest mode of the connected built-in panel's connector in `/dev/dri/card0` (LVDS, eDP, DSI or DPI only).
+  3. The largest mode of the connected built-in panel's connector on the KMS display card (LVDS, eDP, DSI or DPI only).
      The Virtual (writeback) connectors report "connected" with modes up to 5120x2560, and DSI-1's list need not hold
      the mode One UI runs, so this is a fallback.
   4. `panel-fallback=WxH[@HZ]` where given, else 1440x3120 at 120 Hz (the S24 Ultra's), also what a bench run (whose host
@@ -1998,7 +1998,7 @@ The `blk.rs` flush counts and times count every `fdatasync`, whichever side (vCP
 
   `/product artwork-device-subtype` stays the identity's (2868). The Data seed's `identity.expect` holds the
   scale the image was built with; a `--set scale=` that differs from the image's makes `oneios-mg` report it.
-- **`drm`.** Direct KMS: DRM master on `/dev/dri/card0`, the connected panel's largest mode (then the fastest, then
+- **`drm`.** Direct KMS: DRM master on the selected card, the connected panel's largest mode (then the fastest, then
   the preferred one; up to 256 modes read, since the kernel copies none of a list that does not fit), up to four dumb
   buffers (buffers 2 and 3 are optional spares, so 2- and 3-buffer drivers still work), an initial synchronous atomic
   modeset (`DRM_CLIENT_CAP_UNIVERSAL_PLANES` + `DRM_CLIENT_CAP_ATOMIC`, `DRM_IOCTL_MODE_CREATEPROPBLOB` for `MODE_ID`,
@@ -2007,6 +2007,9 @@ The `blk.rs` flush counts and times count every `fdatasync`, whichever side (vCP
   `frame_trigger_mode = default` (`0`, matching One UI on S24 Ultra so `prepare_for_kickoff` always waits for prior
   `PP_DONE` instead of `posted_start` overlapping mid-transfer) when present — falling back to legacy `SETCRTC` if
   atomic modeset is unavailable), and then pipelined non-blocking atomic commits (`Present::Atomic`).
+  Treble and the Galaxy S22 Exynos profile discover a connected built-in panel across
+  `/dev/dri/card0` through `card7`, with `card0` as the fallback. Other Samsung profiles use `card0` directly.
+  The startup log includes the selected card, KMS resource counts and the status and mode count of each connector examined.
   On the Galaxy S26 Ultra in iKernel mode, a final atomic `E2BIG` triggers one CRTC reset, active mode
   readback and plane-only retry. If that fails, initialization tries legacy `SETCRTC`. Both paths require
   verified exclusive use of the CRTC. A shared CRTC or incomplete connector inventory stops recovery.

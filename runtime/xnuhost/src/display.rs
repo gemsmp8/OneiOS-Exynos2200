@@ -6,7 +6,7 @@
 //!   the only way to the glass; the helper owns that layer and copies from the memfd. This is the default. A helper
 //!   that says it can ("direct", below) is given guest RAM read-only instead, and copies each frame of a blob scanout
 //!   straight from the guest's pages into its layer's buffer: one copy a frame on the host, not two.
-//! - drm: direct KMS scanout of a dumb buffer on /dev/dri/card0, for a session in which surfaceflinger and the
+//! - drm: direct KMS scanout of a dumb buffer on the display card, for a session in which surfaceflinger and the
 //!   composer are stopped (xnuhost is then the DRM master).
 //! - none: the frame is kept in memory only (tests, headless bring-up).
 //!
@@ -3550,7 +3550,7 @@ mod kms {
         unsafe { ioctl(fd, request, arg) }.is_ok()
     }
 
-    pub fn open_path(path: &str) -> Option<std::os::fd::OwnedFd> {
+    fn open_path(path: &str) -> Option<OwnedFd> {
         let cpath = std::ffi::CString::new(path).ok()?;
         // SAFETY: cpath is a NUL-terminated path.
         let fd = unsafe { libc::open(cpath.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
@@ -3558,25 +3558,34 @@ mod kms {
         (fd >= 0).then(|| unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
     }
 
-    pub fn open() -> Option<std::os::fd::OwnedFd> {
-        open_path("/dev/dri/card0")
+    pub(super) fn treble_display(c: &super::Config) -> bool {
+        use onebridges::hw::{Backend, Bridge};
+        c.hw.backend(Bridge::Display, Backend::Unset) == Backend::Treble
     }
 
-    /// Opens the KMS display card: `/dev/dri/card0` on the Samsung default (unchanged); in Treble mode probes
-    /// `/dev/dri/card0..card7` for a card with a connected built-in panel connector (`DSI`, `eDP`, `LVDS`, `DPI`),
-    /// falling back to `/dev/dri/card0`.
-    pub fn open_for_backend(treble: bool) -> Option<(std::os::fd::OwnedFd, String)> {
-        if !treble {
-            return open().map(|fd| (fd, "/dev/dri/card0".to_owned()));
+    /// Treble and the split GPU/display Exynos S22 need to find the connected built-in panel across
+    /// DRM primary nodes. Other Samsung profiles retain card0. The optional root prefixes fixture paths.
+    pub(super) fn open_display(c: &super::Config, root: &str) -> Option<(OwnedFd, String)> {
+        let open = |path: &str| open_path(&format!("{root}{path}"));
+        let card0 = || open("/dev/dri/card0").map(|fd| (fd, "/dev/dri/card0".to_owned()));
+        if !treble_display(c) && !c.host.is_some_and(|host| host.0.name == "galaxy-s22-exynos") {
+            return card0();
         }
-        if let Some(info) = onebridges::hw::treble::discover_drm_card("") {
-            if let Some(fd) = open_path(&info.card_path) {
+        if let Some(info) = onebridges::hw::treble::discover_drm_card(root) {
+            if let Some(fd) = open(&info.card_path) {
+                super::logi!("display: KMS sysfs {} connected, first mode {:?}", info.connector, info.mode);
                 return Some((fd, info.card_path));
             }
+            super::loge!(
+                "display: KMS open {} ({}): {}",
+                info.card_path,
+                info.connector,
+                std::io::Error::last_os_error()
+            );
         }
         for idx in 0..8u32 {
             let path = format!("/dev/dri/card{idx}");
-            let Some(fd) = open_path(&path) else { continue };
+            let Some(fd) = open(&path) else { continue };
             let raw = fd.as_raw_fd();
             let mut connectors = [0u32; 16];
             let mut res = CardRes {
@@ -3597,15 +3606,16 @@ mod kms {
                 }
             }
         }
-        open().map(|fd| (fd, "/dev/dri/card0".to_owned()))
+        super::logi!("display: KMS discovery found no connected built-in panel; trying /dev/dri/card0");
+        card0()
     }
 }
 
 /// The panel's largest mode, without taking the display: the modes of the connected built-in panel's connector are
 /// read (no DRM master is needed for that, and nothing is set). Only a fallback in a session: this list need not hold
 /// the mode surfaceflinger runs (the helper's report does), and the Virtual connectors have to be skipped.
-fn panel_native(treble: bool) -> Option<PanelMode> {
-    let (fd, _) = kms::open_for_backend(treble)?;
+fn panel_native(c: &Config) -> Option<PanelMode> {
+    let (fd, _) = kms::open_display(c, "")?;
     let raw = fd.as_raw_fd();
     let mut connectors = [0u32; 16];
     let mut res =
@@ -3870,19 +3880,16 @@ fn drm_src(wanted: bool, (fw, fh): (u32, u32), (w, h): (u32, u32)) -> (u32, u32)
 }
 
 fn drm_init(c: &Config) -> Result<Drm, ()> {
-    let treble = c.hw.backend(onebridges::hw::Bridge::Display, onebridges::hw::Backend::Unset)
-        == onebridges::hw::Backend::Treble;
-    let Some((fd, card_path)) = kms::open_for_backend(treble) else {
-        loge!("display: /dev/dri/card0: {}", std::io::Error::last_os_error());
+    let treble = kms::treble_display(c);
+    let Some((fd, card_path)) = kms::open_display(c, "") else {
+        loge!("display: KMS open /dev/dri/card0: {}", std::io::Error::last_os_error());
         return Err(());
     };
-    if treble && card_path != "/dev/dri/card0" {
-        logi!("display: treble: selected KMS card {card_path}");
-    }
+    logi!("display: selected KMS card {card_path}");
     let raw = fd.as_raw_fd();
     if !kms::call::<u8>(raw, kms::SET_MASTER, std::ptr::null_mut()) {
         loge!(
-            "display: not the DRM master (is surfaceflinger's composer still running?): {}",
+            "display: not the DRM master on {card_path} (is surfaceflinger's composer still running?): {}",
             std::io::Error::last_os_error()
         );
         return Err(());
@@ -3898,9 +3905,15 @@ fn drm_init(c: &Config) -> Result<Drm, ()> {
         ..Default::default()
     };
     if !kms::call(raw, kms::GETRESOURCES, &mut res) {
-        loge!("display: KMS resources: {}", std::io::Error::last_os_error());
+        loge!("display: KMS resources on {card_path}: {}", std::io::Error::last_os_error());
         return Err(());
     }
+    logi!(
+        "display: KMS resources on {card_path}: {} connectors, {} CRTCs, {} encoders",
+        res.count_connectors,
+        res.count_crtcs,
+        res.count_encoders
+    );
     // The kernel copies none of a connector's modes when they do not all fit (as panel_native); 256 holds every list
     // seen. With 32, a panel of more modes came back as 32 zero modes and a 0x0 dumb buffer.
     let mut modes = vec![kms::ModeInfo::default(); 256];
@@ -3914,20 +3927,35 @@ fn drm_init(c: &Config) -> Result<Drm, ()> {
             count_encoders: 8,
             ..Default::default()
         };
-        if !kms::call(raw, kms::GETCONNECTOR, &mut conn)
-            || conn.connection != 1
+        if !kms::call(raw, kms::GETCONNECTOR, &mut conn) {
+            loge!("display: KMS connector {connector} query failed: {}", std::io::Error::last_os_error());
+            continue;
+        }
+        logi!(
+            "display: KMS connector {connector}: type={}-{} status={} modes={} encoders={}",
+            conn.connector_type,
+            conn.connector_type_id,
+            conn.connection,
+            conn.count_modes,
+            conn.count_encoders
+        );
+        if conn.connection != 1
             || !config::panel_connector(conn.connector_type)
             || conn.count_modes == 0
             || conn.count_modes > 256
         {
             continue;
         }
-        let Some(mode) = kms::pick_mode(&modes[..conn.count_modes as usize]) else { continue };
+        let Some(mode) = kms::pick_mode(&modes[..conn.count_modes as usize]) else {
+            loge!("display: KMS connector {connector}: no usable mode");
+            continue;
+        };
         let mut enc = kms::Encoder {
             encoder_id: if conn.encoder_id != 0 { conn.encoder_id } else { conn_encoders[0] },
             ..Default::default()
         };
         if !kms::call(raw, kms::GETENCODER, &mut enc) {
+            loge!("display: KMS connector {connector} encoder {}: {}", enc.encoder_id, std::io::Error::last_os_error());
             continue;
         }
         let mut crtc = enc.crtc_id;
@@ -3937,6 +3965,7 @@ fn drm_init(c: &Config) -> Result<Drm, ()> {
             }
         }
         if crtc == 0 {
+            loge!("display: KMS connector {connector}: encoder {} has no usable CRTC", enc.encoder_id);
             continue;
         }
         let crtc_idx = crtcs.iter().take(res.count_crtcs.min(16) as usize).position(|&c| c == crtc).unwrap_or(0);
@@ -4378,7 +4407,7 @@ fn drm_init(c: &Config) -> Result<Drm, ()> {
             damage_epoch: 0,
         });
     }
-    loge!("display: no connected KMS connector");
+    loge!("display: no usable connected KMS connector on {card_path}");
     Err(())
 }
 
@@ -6294,9 +6323,7 @@ pub fn init(c: &Config) -> Result<(u32, u32, u32), Failed> {
                     first_flags = flags;
                     logi!("display: helper did not know the panel dimensions; checking DRM");
                 }
-                let treble = c.hw.backend(onebridges::hw::Bridge::Display, onebridges::hw::Backend::Unset)
-                    == onebridges::hw::Backend::Treble;
-                let native = panel_native(treble);
+                let native = panel_native(c);
                 (native, false, native.is_some())
             }
         }
@@ -6417,11 +6444,7 @@ pub fn init(c: &Config) -> Result<(u32, u32, u32), Failed> {
         let fallback = c.panel_fallback();
         logi!(
             "display: the panel's modes were not read ({}): {}x{} at {} Hz assumed ({})",
-            if session {
-                "no helper's report and no connected built-in panel in /dev/dri/card0"
-            } else {
-                "a bench run"
-            },
+            if session { "no helper's report and no readable built-in panel mode" } else { "a bench run" },
             fallback.width,
             fallback.height,
             fallback.hz,
