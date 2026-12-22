@@ -103,3 +103,8 @@ The official SGPU source is AMDGPU-derived rather than a separate unrelated DRM 
 
 This is a static command-ID/handler-presence cross-check, not a complete ABI or behavior proof. It does not yet verify every Rust structure size/offset against Samsung's exact headers, ioctl access flags, Samsung conditional behavior in the handlers, device-info query semantics, ring/IP discovery, memory/VA limits, syncobj behavior, or valid command-buffer requirements on Xclipse 920. Existing layout tests compare against Mesa's pinned UAPI headers, not directly against this Samsung OSRC tree. Those are required follow-up checks before a hardware probe.
 
+
+
+## Platform archive scope
+
+The base package's `Platform.tar.gz` was also inventoried (14,734 archive entries). Its README describes Android 16 modules to be copied into an AOSP tree. The archive listing did not expose Samsung SGPU, Vulkan, EGL, gralloc, or hardware-composer implementation source. Therefore this OSRC delivery gives us the kernel-side SGPU and heap implementation, but not the proprietary userspace graphics HAL/driver stack that ships on the phone. The existing installed vendor libraries remain the relevant runtime components; this source package does not provide a replacement userspace Vulkan driver.
