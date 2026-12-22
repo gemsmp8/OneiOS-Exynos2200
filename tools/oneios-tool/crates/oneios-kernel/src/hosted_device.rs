@@ -18,7 +18,8 @@ use anyhow::{bail, Context, Result};
 use regex::{Captures, Regex};
 
 /// The archives the hosted kernel force-loads beside the committed ones, in this order (the link order).
-pub const FORCE_LOADED: [&str; 9] = ["gpu", "aes", "keystore", "fairplay", "net", "hid", "audio", "codec", "baseband"];
+pub const FORCE_LOADED: [&str; 10] =
+    ["gpu", "aes", "keystore", "fairplay", "net", "hid", "audio", "codec", "baseband", "display"];
 
 fn read(path: &Path) -> Result<String> {
     let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
@@ -178,6 +179,7 @@ mod tests {
         assert!(loads.starts_with(
             " -Wl,-force_load,{tree}/build/oneios-gpu/liboneiosgpu.a -Wl,-force_load,{tree}/build/oneios-aes/"
         ));
+        assert!(loads.ends_with(" -Wl,-force_load,{tree}/build/oneios-display/liboneiosdisplay.a"));
         assert_eq!(
             defconfig("CONFIG_A=y\n").unwrap_err().to_string(),
             "build-hosted: the hosted defconfig has no CONFIG_XNU_EXTRA_LD_ARCHIVES"

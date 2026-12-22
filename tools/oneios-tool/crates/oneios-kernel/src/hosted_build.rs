@@ -114,9 +114,13 @@ fn stage_sources(root: &Path, profile: &str) -> Result<PathBuf> {
     run_command(Command::new(root.join("kernel/fetch.sh")).current_dir(root), "kernel source fetch")?;
     // The hosted HID archive consumes the pinned NativeHidInput source. It is a reference checkout rather than one
     // of kernel/pins.sh's driver repositories; kernel/build-native-vm.sh uses this same setup helper.
+    // Hosted archives are built from these pinned references. Checking out only HID leaves the GPU/display archive
+    // recipes unable to produce the objects that the hosted defconfig force-loads into the final kernel.
     run_command(
-        Command::new(root.join("scripts/setup/get-references.sh")).arg("NativeHidInput").current_dir(root),
-        "NativeHidInput source fetch",
+        Command::new(root.join("scripts/setup/get-references.sh"))
+            .args(["NativeHidInput", "NativeAdreno", "NativeMetal", "NativeMobileDisplay", "AdrenoPM4", "ArmSmmu4K"])
+            .current_dir(root),
+        "hosted kernel reference source fetch",
     )?;
     let unixnu = root.join("external/Droid-VM-UniXNU");
     for modules in [
@@ -272,20 +276,23 @@ fn archive_device(root: &Path, device: &Path) -> Result<()> {
     Ok(())
 }
 
-fn set_os_profile(board: &str, profile: &str) -> Result<String> {
+fn set_hosted_profile(board: &str, profile: &str) -> Result<String> {
     let replacement = format!("os_profile = \"{profile}\"");
-    let mut found = false;
+    let (mut found_profile, mut found_defconfig) = (false, false);
     let mut lines = Vec::new();
     for line in board.lines() {
         if line.starts_with("os_profile = \"") {
             lines.push(replacement.clone());
-            found = true;
+            found_profile = true;
+        } else if line.starts_with("defconfig = \"") {
+            lines.push("defconfig = \"oneios_hosted_defconfig\"".to_owned());
+            found_defconfig = true;
         } else {
             lines.push(line.to_owned());
         }
     }
-    if !found {
-        bail!("build-hosted: could not set os_profile in the device board.toml");
+    if !found_profile || !found_defconfig {
+        bail!("build-hosted: could not select the OS profile and hosted defconfig in the device board.toml");
     }
     let mut text = lines.join("\n");
     if board.ends_with('\n') {
@@ -355,7 +362,7 @@ fn build(config: &Config<'_>) -> Result<PathBuf> {
     archive_device(&root, &device)?;
     let board = device.join("board.toml");
     let board_text = std::fs::read_to_string(&board).with_context(|| board.display().to_string())?;
-    std::fs::write(&board, set_os_profile(&board_text, config.profile)?)
+    std::fs::write(&board, set_hosted_profile(&board_text, config.profile)?)
         .with_context(|| board.display().to_string())?;
     let defconfig = device.join("configs").join(CONFIG_NAME);
     std::fs::copy(root.join("kernel/device/configs").join(CONFIG_NAME), &defconfig)
@@ -542,10 +549,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn profile_edit_replaces_only_the_profile_assignment() {
-        let board = "# board\nos_profile = \"old\"\nname = \"oneios\"\n";
-        assert_eq!(set_os_profile(board, "new").unwrap(), "# board\nos_profile = \"new\"\nname = \"oneios\"\n");
-        assert!(set_os_profile("name = \"oneios\"\n", "new").is_err());
+    fn profile_edit_selects_hosted_defconfig_and_requested_os() {
+        let board = "# board\nos_profile = \"old\"\n[kernel]\ndefconfig = \"oneios_defconfig\"\n";
+        assert_eq!(
+            set_hosted_profile(board, "new").unwrap(),
+            "# board\nos_profile = \"new\"\n[kernel]\ndefconfig = \"oneios_hosted_defconfig\"\n"
+        );
+        assert!(set_hosted_profile("name = \"oneios\"\n", "new").is_err());
     }
 
     #[test]
