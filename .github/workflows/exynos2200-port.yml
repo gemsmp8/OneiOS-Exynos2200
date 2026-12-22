@@ -119,6 +119,74 @@ jobs:
           cp out/kernel/current-hosted-ci-exynos2200/xnu.macho.build.json \
             out/exynos2200/xnu.macho.build.json
           sha256sum out/exynos2200/xnu.macho > out/exynos2200/xnu.macho.sha256
+      - name: Prelink hosted XNU with pinned 24B156 kernelcache
+        timeout-minutes: 30
+        env:
+          ONEIOS_OS_PROFILE: ios-27.2.1-24B156
+        run: |
+          set -euo pipefail
+          tool="$GITHUB_WORKSPACE/tools/oneios-tool/target/release/oneios-tool"
+          hosted="$GITHUB_WORKSPACE/out/kernel/current-hosted-ci-exynos2200/xnu.macho"
+          artifact_xnu="$GITHUB_WORKSPACE/out/exynos2200/xnu.macho"
+          kernel_out="$GITHUB_WORKSPACE/out/kernel/24B156-ci-exynos2200"
+          artifact_out="$GITHUB_WORKSPACE/out/exynos2200/kernel-collection"
+
+          # Prove the prelink input is byte-for-byte the XNU from this run.
+          test -s "$hosted"
+          test -s "$artifact_xnu"
+          cmp --silent "$hosted" "$artifact_xnu"
+          (cd "$GITHUB_WORKSPACE" && sha256sum --check out/exynos2200/xnu.macho.sha256)
+
+          # The matcher and its reviewed fixtures are pinned by get-references.sh.
+          scripts/setup/get-references.sh XnuPrelink
+
+          # Uses existing inputs/24B156 when complete; otherwise fetches only the
+          # profile's kernelcache, DeviceTree, and BuildManifest members.
+          scripts/image/kernel-inputs.sh profiles/ios-27.2.1-iPhone18,2.toml
+          cache="$GITHUB_WORKSPACE/out/kernel-inputs/24B156/kernelcache.macho"
+          test -s "$cache"
+          "$tool" prelink pin "$GITHUB_WORKSPACE/kernel/unixnu/profiles/os/ios-27.2.1-24B156/profile.toml" | grep -Fx "$(sha256sum "$cache" | cut -d' ' -f1)"
+
+          mkdir -p "$kernel_out" "$artifact_out"
+          KERNEL="$hosted" KERNELCACHE="$cache" OUT="$kernel_out" \
+            kernel/prelink/build.sh 2>&1 | tee "$artifact_out/prelink.log"
+
+          test -s "$kernel_out/kernel.kc"
+          test -s "$kernel_out/kernel.kc.hashes"
+          test -s "$kernel_out/kernel.kc.build.json"
+          test -s "$kernel_out/kernel.kc.prelink.json"
+          test -s "$kernel_out/kernel.kc.binds.json"
+          file "$kernel_out/kernel.kc"
+          sha256sum "$kernel_out/kernel.kc" "$kernel_out/kernel.kc.hashes" \
+            | tee "$artifact_out/SHA256SUMS"
+          cp "$kernel_out/kernel.kc" "$kernel_out/kernel.kc.hashes" \
+            "$kernel_out/kernel.kc.build.json" "$kernel_out/kernel.kc.prelink.json" \
+            "$kernel_out/kernel.kc.binds.json" "$artifact_out/"
+          printf 'xnu_sha256=' >> "$artifact_out/provenance.txt"
+          sha256sum "$hosted" | cut -d' ' -f1 >> "$artifact_out/provenance.txt"
+          printf 'kernelcache_sha256=' >> "$artifact_out/provenance.txt"
+          sha256sum "$cache" | cut -d' ' -f1 >> "$artifact_out/provenance.txt"
+          printf 'profile=ios-27.2.1-24B156\n' >> "$artifact_out/provenance.txt"
+      - name: Collect prelink diagnostics
+        if: always()
+        run: |
+          set -euo pipefail
+          source_dir=out/kernel/24B156-ci-exynos2200
+          artifact_dir=out/exynos2200/kernel-collection
+          mkdir -p "$artifact_dir"
+          for name in kernel.kc kernel.kc.hashes kernel.kc.build.json kernel.kc.prelink.json kernel.kc.binds.json; do
+            if [ -s "$source_dir/$name" ] && [ ! -e "$artifact_dir/$name" ]; then
+              cp "$source_dir/$name" "$artifact_dir/$name"
+            fi
+          done
+          find "$artifact_dir" -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: oneios-exynos2200-kernel-collection-24B156
+          path: out/exynos2200/kernel-collection/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Collect hosted XNU diagnostics
         if: always()
         run: |
