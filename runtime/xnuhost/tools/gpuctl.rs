@@ -22,8 +22,9 @@
 //!                     --heap: the self-test's RAM is a /dev/dma_heap/system dma-buf instead of a udmabuf of a sealed
 //!                     memfd (ram-heap=1, the Galaxy A55's route B: its sgpu calls dma_buf->ops->get_flags unguarded)
 //!   gpuctl import-only [NODE]
-//!                     S22-only import probe. Currently fails closed: the public S5E9925 source matching
-//!                     MarinerKMD_LSEV13 has an unguarded dma_buf->ops->get_flags call and system_heap lacks it.
+//!                     S22-only import probe. Currently fails closed: the public GZD7 IKCONFIG record selects the
+//!                     Samsung system heap, whose community-source dma-buf ops provide get_flags, but the installed
+//!                     modular SGPU and heap binaries are unavailable for exact compatibility verification.
 //! It stands where virtio_gpu.rs stands in xnuhost: the same renderer (gpu3d_kgsl.rs), a memfd of its own as the guest's
 //! RAM. Each step prints what it found; the last line is "ok" or the step that failed and why. Nothing is left behind:
 //! the KGSL contexts and the memory go with the process.
@@ -1368,11 +1369,13 @@ fn import_only(_args: &[String]) -> i32 {
         eprintln!("import-only: S22 Exynos host identity not confirmed; refusing");
         return 2;
     }
-    // PRIME_FD_TO_HANDLE enters Samsung's SGPU dma-buf import callback in the kernel. The available S5E9925
-    // source matching MarinerKMD_LSEV13 dereferences dma_buf->ops->get_flags without checking it, while its
-    // system heap ops table does not provide get_flags. Until that tree is tied to the installed kernel or the
-    // exact installed source proves the callback exists, even this allocation/import-only probe can panic.
-    eprintln!("import-only: refusing; S22 installed SGPU/system-heap get_flags compatibility is unverified and PRIME import may dereference a missing callback");
+    // PRIME_FD_TO_HANDLE enters Samsung's SGPU dma-buf import callback in the kernel. Candidate MarinerKMD_LSEV13
+    // source calls dma_buf->ops->get_flags without checking it. The public GZD7 IKCONFIG record selects Samsung's
+    // system heap, and the community-source exporter for that heap does provide get_flags; this is callback-compatible
+    // source evidence, not proof of installed module bytes. CONFIG_DRM_SGPU=m puts the importer in a separate module,
+    // so the published Image hash/config cannot establish its actual call path. Keep this command fail-closed until
+    // the exact installed SGPU and heap source or binaries are tied to GZD7.
+    eprintln!("import-only: refusing; candidate Samsung heap provides get_flags, but installed GZD7 SGPU/heap compatibility is unverified");
     3
 }
 
