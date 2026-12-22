@@ -61,7 +61,7 @@ pub fn import_only(dev: &dyn Dev, node: &str) -> Result<String, String> {
     let (driver, version) =
         super::driver(dev, render.as_raw_fd()).map_err(|e| format!("{node}: DRM_IOCTL_VERSION: errno {}", e.0))?;
     if !super::DRIVERS.contains(&driver.as_str()) {
-        return Err(format!("{node}: DRM_IOCTL_VERSION reports {driver}, expected sgpu/amdgpu"));
+        return Err(format!("{node}: DRM_IOCTL_VERSION reports {driver}, expected amdgpu"));
     }
     let handle = prime_import(dev, render.as_raw_fd(), buffer.as_raw_fd()).map_err(|e| {
         format!(

@@ -68,7 +68,7 @@ No PRIME import, GPU submission, module replacement, kernel build, phone operati
 
 The Samsung SGPU kernel module is the phone's existing kernel-side device driver. OneiOS should not try to replace it with a newly invented kernel driver. The current OneiOS renderer is a **userspace DRM/AMDGPU UAPI client** (`runtime/xnuhost/src/gpu3d_amdgpu.rs`) that talks to the installed SGPU through the render node. The engineering task is to verify and adapt that userspace protocol/client to the exact Samsung SGPU UAPI, heap behavior, synchronization, VM/BO semantics, and Xclipse 920 hardware. A successful compile or a generic AMDGPU stand-in test does not prove that this KMD accepts the same requests.
 
-The current renderer accepts the DRM driver name `sgpu` as a candidate, but it assumes AMDGPU ioctl structures, info queries, ring discovery, memory/VA behavior, BO flags, and command submission semantics. Those assumptions need an explicit S22 hardware capability audit. Do not equate opening `renderD128` or seeing Vulkan support with a working virtio-gpu/Metal renderer.
+The renderer accepts the DRM driver name `amdgpu`, as required by the official S22 `amdgpu_drv.h`. It previously also accepted `sgpu` based on a platform binding name observed in sysfs; that is not the value returned by `DRM_IOCTL_VERSION` and has been removed as an accepted DRM identity. The renderer still assumes AMDGPU ioctl structures, info queries, ring discovery, memory/VA behavior, BO flags, and command submission semantics. Those assumptions need an explicit S22 hardware capability audit. Do not equate opening `renderD128` or seeing Vulkan support with a working virtio-gpu/Metal renderer.
 
 ## Required next engineering gates
 
@@ -96,7 +96,7 @@ The current renderer accepts the DRM driver name `sgpu` as a candidate, but it a
 
 The official SGPU source is AMDGPU-derived rather than a separate unrelated DRM ABI:
 
-- `drivers/gpu/drm/samsung/sgpu/amdgpu_drv.h` defines the DRM driver name as `amdgpu`. The `DRIVER=sgpu` value previously read from `/sys/class/drm/card0/device/uevent` is the Linux platform-device driver binding, not the name returned by `DRM_IOCTL_VERSION`. The project's accepted names `amdgpu` and `sgpu` cover either report, though the expected DRM name from this source is `amdgpu`.
+- `drivers/gpu/drm/samsung/sgpu/amdgpu_drv.h` defines the DRM driver name as `amdgpu`. The `DRIVER=sgpu` value previously read from `/sys/class/drm/card0/device/uevent` is the Linux platform-device driver binding, not the name returned by `DRM_IOCTL_VERSION`. The renderer now checks only the DRM name `amdgpu`.
 - The SGPU KMS ioctl table registers the standard AMDGPU CTX, VM, BO_LIST, CS, INFO, WAIT_CS, GEM_METADATA, and GEM_VA handlers, plus Samsung/Mariner-specific private ioctls.
 - The official `include/uapi/drm/amdgpu_drm.h` uses command IDs CTX `0x02`, BO_LIST `0x03`, CS `0x04`, INFO `0x05`, GEM_METADATA `0x06`, GEM_VA `0x08`, WAIT_CS `0x09`, and VM `0x13`. These match the corresponding command IDs encoded in the repository's `gpu3d_amdgpu/uapi.rs`.
 - The source reports KMS version `3.40.0`; `amdgpu_drv.c` identifies the module string as `MarinerKMD_LSEV13`.

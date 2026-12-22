@@ -60,9 +60,9 @@ use uapi::*;
 /// The render node used unless the session's gpu-node= names another (the Galaxy A56's, [F] the fork's
 /// docs/a56-guide.md).
 pub const DEFAULT_NODE: &str = "/dev/dri/renderD128";
-/// The DRM driver names taken: "amdgpu" ([F] the A56 fork's docs/a56-guide.md: "amdgpu (v3.49.0) over
-/// /dev/dri/renderD128"); "sgpu", Samsung's own name for its Xclipse driver in its kernel sources, is a guess.
-pub const DRIVERS: [&str; 2] = ["amdgpu", "sgpu"];
+/// DRM_IOCTL_VERSION driver name, from the S22 GZD7 Samsung OSRC `amdgpu_drv.h` and the A56's DRM node.
+/// `/sys/class/drm/card0/device/uevent` may say `DRIVER=sgpu`; that is the platform binding, not this DRM name.
+pub const DRIVERS: [&str; 1] = ["amdgpu"];
 /// The pool's first bytes that are never handed out (drm2kgsl's base guard: the same guest-visible layout).
 use crate::gpu3d::{Pool, POOL_GUARD};
 /// The most a QUERY_INFO may return (upstream's MAX_SIZE).

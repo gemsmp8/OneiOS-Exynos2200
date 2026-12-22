@@ -235,7 +235,11 @@ fn only_an_amdgpu_node_is_taken() {
     let other = Stand::new("i915", Chunks::PerSegment);
     assert_eq!(node_check(&*other, NODE).unwrap_err(), format!("{NODE} is the i915 driver, not amdgpu"));
     assert!(node_check(&*other, "/dev/nothing").unwrap_err().starts_with("/dev/nothing: "));
-    assert_eq!(node_check(&*Stand::new("sgpu", Chunks::PerSegment), NODE).unwrap(), "sgpu 3.49.0");
+    assert_eq!(
+        node_check(&*Stand::new("sgpu", Chunks::PerSegment), NODE).unwrap_err(),
+        format!("{NODE} is the sgpu driver, not amdgpu"),
+        "DRM_IOCTL_VERSION uses the AMDGPU name; sgpu is the platform-driver binding"
+    );
     let fd = xh_core::fd::sealed_memfd(c"test-ram", 0, RAM_BYTES).unwrap();
     let mut pool = vec![0u8; 16];
     let r = Amdgpu::open(
