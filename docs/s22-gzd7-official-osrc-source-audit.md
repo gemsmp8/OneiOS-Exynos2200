@@ -90,3 +90,16 @@ The current renderer accepts the DRM driver name `sgpu` as a candidate, but it a
 - `arch/arm64/configs/s5e9925-r0sxxx_defconfig`
 - All 12 files in the GZD7 delta archive
 - `runtime/xnuhost/src/gpu3d_amdgpu.rs` on `port/exynos2200-s22`
+
+
+## Preliminary userspace UAPI cross-check
+
+The official SGPU source is AMDGPU-derived rather than a separate unrelated DRM ABI:
+
+- `drivers/gpu/drm/samsung/sgpu/amdgpu_drv.h` defines the DRM driver name as `amdgpu`. The `DRIVER=sgpu` value previously read from `/sys/class/drm/card0/device/uevent` is the Linux platform-device driver binding, not the name returned by `DRM_IOCTL_VERSION`. The project's accepted names `amdgpu` and `sgpu` cover either report, though the expected DRM name from this source is `amdgpu`.
+- The SGPU KMS ioctl table registers the standard AMDGPU CTX, VM, BO_LIST, CS, INFO, WAIT_CS, GEM_METADATA, and GEM_VA handlers, plus Samsung/Mariner-specific private ioctls.
+- The official `include/uapi/drm/amdgpu_drm.h` uses command IDs CTX `0x02`, BO_LIST `0x03`, CS `0x04`, INFO `0x05`, GEM_METADATA `0x06`, GEM_VA `0x08`, WAIT_CS `0x09`, and VM `0x13`. These match the corresponding command IDs encoded in the repository's `gpu3d_amdgpu/uapi.rs`.
+- The source reports KMS version `3.40.0`; `amdgpu_drv.c` identifies the module string as `MarinerKMD_LSEV13`.
+
+This is a static command-ID/handler-presence cross-check, not a complete ABI or behavior proof. It does not yet verify every Rust structure size/offset against Samsung's exact headers, ioctl access flags, Samsung conditional behavior in the handlers, device-info query semantics, ring/IP discovery, memory/VA limits, syncobj behavior, or valid command-buffer requirements on Xclipse 920. Existing layout tests compare against Mesa's pinned UAPI headers, not directly against this Samsung OSRC tree. Those are required follow-up checks before a hardware probe.
+
