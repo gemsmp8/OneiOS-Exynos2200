@@ -223,23 +223,19 @@ no command yet (say so, and add the command).
   device code behind a backend option or a per-device profile, never change the S24 Ultra defaults. `docs/forks.md`
   maps the forks.
 
-## The iOSOnAnd tracker (2026-11-24)
+## iOSOnAnd tracker
 
-The public per-phone status of every iOS-on-Android port is on the iOSOnAnd tracker
-(<https://hackios.appaiproxy.com>). This repo is tracked as `akshaynexus/OneiOS`, phone `s24-ultra`, maintained by
-the owner. The `/track` skill (`.claude/skills/track/SKILL.md`) has the commands and the rules.
+This port's per-phone status is on the iOSOnAnd tracker (https://hackios.appaiproxy.com/device/s22), repo `gemsmp8/OneiOS-Exynos2200`, phone `s22` (Galaxy S22 Exynos SM-S901B). Do not use the upstream S24 Ultra tracker target for this port.
 
-- **Agents update it.** As the owner chose at the setup (`auto`, `ask` or `off`, asked once and kept in
-  `~/.config/iosonand/agent-prefs.json`; the `/track` skill): when a phone boot proves an area works, or shows it
-  broken or changed (boot, touch, wifi, gpu, thermal, audio, ...), update that area's state with `status-set`: what was seen, the phone, the date, and a
-  public source (the pushed commit or doc that records the boot). Do it after the docs are pushed. A change that is
-  only built or host-tested changes no state.
-- **Only claim what the repo or a log shows.** Ask the owner before you change a state the owner set by hand.
-- **Ask before posting any image or video** to the tracker (`media-upload`, `--photo`, `update` with files), whatever
-  the setting.
-- **The skill for other ports:** `skills/iosonand/SKILL.md` is the generic `iosonand-tracker` skill (canonical copy at
-  `https://hackios.appaiproxy.com/SKILL.md`; link it from a fork's CLAUDE.md or AGENTS.md).
-- **Sign in with the gist proof only** (`node cli.mjs login`); never `login --token`. Read `cli.mjs` before the first
-  run. No email address, no personal detail, no Apple file in anything sent to the tracker.
-- Not signed in on this machine (`whoami` gives 401): skip the update and tell the owner to run `/track` once.
-- A contributor who ports a phone (CONTRIBUTING.md "Add a device") is pointed at `/track` for their own fork and phone.
+Follow the `iosonand-tracker` skill (`.claude/skills/iosonand-tracker/SKILL.md`; latest at https://hackios.appaiproxy.com/SKILL.md). The installed copy comes from the repository's vendored upstream skill; check the canonical copy for updates when reachable.
+
+- CLI: `TRACKER_URL=https://hackios.appaiproxy.com node ~/.local/share/iosonand/cli.mjs` (keep it outside the repo; read the complete CLI and record/check its SHA-256 when downloaded or updated, before running).
+- First use: ask the user once how tracker updates and release posts should go (auto, ask or off), and save the answers in `~/.config/iosonand/agent-prefs.json` (never committed); read the preferences before each update. Default to asking if the preferences are unavailable.
+- Read first: `<CLI> status-get --device s22`; retrieve area slugs with `<CLI> areas`. Do not overwrite another maintainer's hand-set state without approval.
+- Record after a phone boot: `<CLI> status-set s22 <area> works|in-progress|broken --detail "<phone model, build, date, log line>" --source "<public commit, doc or issue URL>" --os ios|macos|tvos --version "<e.g. iOS 27.2>"`. Read back after writes.
+- Verify the GPU path with https://hackios.appaiproxy.com/docs/gpu-drivers before `<CLI> gpu-set s22`. Use `<CLI> gpu-issue-add s22` for issues and `<CLI> feature-add s22` for notable extra hardware.
+- Release updates (per posts pref): `<CLI> update s22 --text "<release summary and URL>"` (post-add is for Reddit links only).
+- Images and videos: always ask and show the exact file and caption before any --photo, media-upload or update with files, even when updates are set to auto.
+- Sign in using the gist proof with `gh` authenticated, or an appropriately scoped `TRACKER_TOKEN` kept outside tracked files. Never ask for tokens in chat or expose a key in logs, commits, issues or PRs. If not authenticated, stop before writes.
+- No personal data, no vendor files, no keys in Git; only claim what a log, capture or pushed doc shows; unproven stays unknown. Push the public evidence first. A build or host test alone is not proof of phone functionality.
+- Tracker unreachable: `<CLI> queue status-set ...`, then `<CLI> flush` later; queue or flush only previously approved writes when preferences require approval.
