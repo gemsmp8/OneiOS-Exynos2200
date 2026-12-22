@@ -9,7 +9,7 @@
 
 **Installed GZD7 PRIME-import safety: UNKNOWN. Do not run PRIME import or GPU submission.** A public GZD7 firmware research record gives the extracted kernel Image's size, hash, and exact build banner, and includes an IKCONFIG-derived configuration. The Image itself is explicitly not shipped in that repository. Its config selects SGPU as a module and enables Samsung's system DMA heap while disabling the generic system heap. A matching community SGPU source still invokes `get_flags` without a NULL check, but its Samsung system heap exporter does provide that callback. This is a strong source-level indication that the *intended* GZD7 system-heap pairing avoids the A55 udmabuf hazard. It is not proof of the installed `sgpu.ko` bytes or the exact source delta applied to GZD7.
 
-The exact Samsung OSRC GZD7 delta remains unobtained: the OSRC download flow requires accepting its legal agreement, and the browser policy rejected the acceptance action even after the user authorized it. Direct unauthenticated retrieval returned HTTP 520. No matching GZD7 kernel Image or `sgpu.ko` is present in the workspace, and ADB is unavailable in this environment. Therefore the exact installed SGPU call site and the byte-for-byte heap implementation cannot be disassembled here.
+The official OSRC UI was reached and showed the exact Android 16 package list for upload ID `13433`. After the user confirmed at action time, the legal agreement was accepted in the browser. The download action for the selected base and GZD7 delta did not deliver a browser download within two minutes; a retry returned to the agreement page and also did not produce a download. The browser then denied its internal downloads page under its URL policy, which prohibits using another browser surface or indirect workaround. Neither archive is present in the workspace and no archive hash is available. The earlier unauthenticated direct request returned HTTP 520. No matching GZD7 kernel Image or `sgpu.ko` is present in the workspace, and ADB is unavailable in this environment. Therefore the exact installed SGPU call site and byte-for-byte heap implementation cannot be disassembled here.
 
 The candidate importer has an unconditional `dma_buf->ops->get_flags` call on the external PRIME-import path. Unlike the generic heap implementation previously inspected, the configured Samsung system heap routes its DMA-BUF through an ops table with `.get_flags`. The candidate pair is callback-compatible; a different exporter without the callback would still fault. The installed GZD7 module has not been disassembled to confirm the same pairing.
 
@@ -36,7 +36,16 @@ Samsung's official [OSRC search listing for SM-S901B](https://opensource.samsung
 | `SM-S901B_16_Opensource_S901BXXSNGZD7.zip` | 142.40 KB | Exact GZD7 delta required by this audit. **Not downloaded; archive hash unavailable.** |
 | `SM-S901B_16_Opensource_S901BXXSOGZH3.zip` | 202.52 KB | Later GZH3 delta; not applicable to a GZD7 build except as a comparison source. |
 
-The filenames establish that OSRC has a GZD7-specific source delta and a later GZH3 delta. They do **not** establish which hunks alter SGPU/system heap, whether the deltas are cumulative, or whether the shipped GZD7 binary includes additional vendor changes. Do not infer the contents from archive sizes or filenames. To finish exact provenance, obtain the full base package and the GZD7 delta, record both SHA-256 values, unpack into separate directories, apply deltas in OSRC's documented order, and inspect/hash the resulting files. The OSRC UI requires acceptance of its source-download agreement. The user authorized acceptance, but the browser tool blocked the action; no agreement was accepted and no archive was downloaded.
+The filenames establish that OSRC lists a GZD7-specific source delta and a later GZH3 delta. They do **not** establish which hunks alter SGPU/system heap, whether the deltas are cumulative, or whether the shipped GZD7 binary includes additional vendor changes. Do not infer their contents or order from archive sizes or filenames. The OSRC UI displayed the base archive and GZD7 delta together under upload ID `13433`; it did not display delta instructions. The browser agreement was accepted after action-time confirmation, but the archive downloads did not complete in this environment. Do not apply intermediate firmware deltas unless Samsung's package documentation explicitly says they are required for GZD7.
+
+### Manual official download instructions
+
+On a computer browser, open Samsung's [SM-S901B OSRC listing](https://opensource.samsung.com/uploadSearch?searchValue=S901B). In the Android 16 row showing base version `S901BXXUIGYI7` (upload ID `13433`), open **Source**. Select exactly these two entries and no others:
+
+1. `SM-S901B_16_Opensource.zip` (listed as 306.22 MB)
+2. `SM-S901B_16_Opensource_S901BXXSNGZD7.zip` (listed as 142.40 KB)
+
+Complete Samsung's agreement flow in that browser and save both original archives. Then provide those exact files for inspection; do not rename, repackage, or substitute another firmware's source. Preserve the originals outside Git. Their SHA-256 values, contents, official delta order, and resulting source-tree identity have not yet been established. If the archive documentation does not explicitly define how the GZD7 delta applies to the base, leave the base untouched and record that ambiguity rather than guessing.
 
 ## Available source candidate and hashes
 
@@ -105,8 +114,8 @@ To settle installed-module correspondence, obtain the exact GZD7 `vendor_dlkm` o
 
 ## Remaining steps
 
-1. Download/hash the OSRC Android 16 base source and GZD7 delta, preserving original archives outside Git.
-2. Resolve delta order and inspect/hash final SGPU plus Samsung system-heap sources; establish whether exact GZD7 SGPU still has the unconditional callback call and heap still wires `.get_flags`.
-3. Obtain the GZD7 `sgpu.ko`/module package and Image; verify exact bytes/build IDs against public hash/banner and config provenance. Disassemble `sgpu.ko` (not only Image) to establish the installed call sequence. Do not pull from or alter the installed phone as part of this document-only audit.
-4. The mirror's Samsung heap supplies `.get_flags`, reducing the specific NULL-callback concern for `/dev/dma_heap/system`; exact installed binary compatibility remains unknown. Keep the userspace fail-closed guard and `gpu=2d` until provenance is complete.
+1. Obtain the two exact archives using the manual steps above; record their SHA-256 values before extraction.
+2. Read the OSRC package instructions and establish the official base/delta application order before applying anything. Inspect and hash the resulting SGPU and Samsung system-heap source files, including all GZD7 changes under `drivers/dma-buf/`; compare them against the community source candidate above.
+3. Obtain the exact GZD7 `sgpu.ko` and its provenance metadata (package path, module load entry, and containing `vendor_dlkm` package or image). Record SHA-256, ELF build ID, vermagic, version, and signature; disassemble the module to establish the importer call sequence. The exact GZD7 module package was not found in the prior public research record. Do not pull from or alter the installed phone as part of this document-only audit.
+4. The candidate Samsung heap supplies `.get_flags`, reducing the callback concern for the candidate `/dev/dma_heap/system` pairing. Installed binary compatibility remains unknown. Keep the userspace fail-closed guard and `gpu=2d` until provenance is complete.
 5. Any later hardware import test requires separate explicit approval. This document does not authorize hardware testing.
