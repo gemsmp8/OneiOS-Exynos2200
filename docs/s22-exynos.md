@@ -39,6 +39,24 @@ The A55 result does not establish Xclipse 920 support. Its Xclipse 530 is report
 
 The non-guest self-test exists as `gpuctl amdgpu NODE --heap`. It allocates temporary DMA-heap buffers, imports them, creates a DRM context/BO mappings, submits a short GFX NOP and waits up to two seconds, then tears the objects down. It does not start iOS or edit persistent Android settings, but it does submit work to the kernel GPU driver and could expose a KMD fault. Given the A55's observed SGPU import panic and the untested S22 KMD, it is not considered safe to run on the S22 until the S22 SGPU import implementation is checked. Do not invoke it yet on this device. A Vulkan info query, if available, is a separate capability query and does not prove that the renderer's dma-buf path works.
 
+### Allocation and import check (no GPU submission)
+
+The focused `gpuctl import-only NODE` command is the first S22-specific GPU operation to use after staging a runtime that contains it. It confirms the host identity resolves to `galaxy-s22-exynos`, opens `/dev/dma_heap/system`, allocates one 64 KiB dma-buf using `DMA_HEAP_IOCTL_ALLOC` (`len=65536`, `fd_flags=O_RDWR`, `heap_flags=0`), checks `DRM_IOCTL_VERSION` on the explicit render node, and imports the dma-buf using `DRM_IOCTL_PRIME_FD_TO_HANDLE` (`flags=0`). It closes the GEM handle and both file descriptors on exit. On failure it prints the ioctl name and numeric errno. It does not issue `AMDGPU_INFO`, `GEM_VA`, context, BO-list, sync, or command ioctls and does not read or write the OneiOS config.
+
+After the S22 kernel import path is reviewed and the runtime is staged, run:
+
+```sh
+adb shell su -c '/data/local/tmp/oneios/runtime/bin/gpuctl import-only /dev/dri/renderD128'
+```
+
+Capture `adb shell su -c dmesg` before and after. A pass establishes only allocation and PRIME import for this 64 KiB heap buffer. It does not establish GPU mapping, synchronization, command execution, Metal, or display safety. A failure at `DMA_HEAP_IOCTL_ALLOC` is a heap allocation issue; a failure at `DRM_IOCTL_PRIME_FD_TO_HANDLE` is the SGPU import compatibility result. Do not proceed to `gpuctl amdgpu ... --heap` unless the import passes and the device kernel source/import path has been reviewed for the A55 `get_flags` hazard.
+
+### iOS 27 Metal port boundary
+
+The current `userland/metal-amd` build is explicitly pinned to iOS 16.5: `build.sh` requires the 20F66 stubs and exports `IOS_MIN=16.5` / `arm64-apple-ios16.5`; the plug-in's `oneios-target` and bundle metadata say `iPhone10,3 20F66`. The guest's Darwin transport opens `IOAcceleratorES` with open type `0x4149` and probes the custom vdrm tunnel selector and ABI/capset. The Metal layer and GL companion also contain 20F66-specific class/selector and code-word hooks. These are not evidence of compatibility with the iOS 27.2.1 `iPhone18,2 24B156` guest.
+
+The migration needs a separate target build with 24B156 stubs, a versioned target record, and a guest interface audit against the exact iOS 27 kernel collection and dyld cache: accelerator service matching, user-client open and method ABI, Metal device/command/resource calls reached by SpringBoard, and surface ownership/presentation. The hosted kernel side must expose the expected `IOAcceleratorES` service and `AGXDeviceUserClient` method tunnel with the same vdrm ABI/capset; the Android host must then serve that protocol through the verified SGPU path. Do not retarget the 20F66 code by changing only its minimum OS or bundle target: that would leave its private hooks and interfaces unverified. A separate 24B156 plug-in may be feasible, but its required interface changes cannot be stated precisely until those iOS 27 artifacts are inspected. Keep the S22 `gpu=2d` default until the import check, command submission, plugin build, guest boot and hardware frame evidence all pass.
+
 If the S22 SGPU import path is cleared for testing, the first on-device GPU test should be explicit and use the heap, never udmabuf: `adb shell su -c '/data/local/tmp/oneios/runtime/bin/gpuctl amdgpu /dev/dri/renderD128 --heap'`. Capture `adb logcat -d -b all -v threadtime` and `adb shell su -c dmesg` immediately before and after. This test remains separate from the session profile; do not change `gpu=2d` or set `ram-heap=1` for the guest until the DMA-heap renderer path passes and the 24B156 plug-in exists.
 
 ## Runtime preflight and init-only check

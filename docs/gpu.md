@@ -3,6 +3,13 @@
 `5ECB9505-32B9-32AF-BB5B-EEE0FF200944`): everything moved again, the two option numbers are 24B156's, and
 `CA_FP16_MIN_HEADROOM` is `debug_values[83]` (81 before). Only the Gunyah guest kit carries this plug-in. Built, the
 hooks file checked against the pinned plug-in source; **not run in a guest**.
+
+**Galaxy S22 Exynos (Xclipse 920):** the existing `gpu3d_amdgpu` transport can speak the AMDGPU DRM UAPI exposed by
+an SGPU render node, but the Xclipse 920 device import path is unverified and the existing Radeon guest plug-in is
+for iOS 16.5 (`iPhone10,3 20F66`), not iOS 27.2.1 (`iPhone18,2 24B156`). Keep this S22 at `gpu=2d`. The new
+`gpuctl import-only /dev/dri/renderD128` preflight checks a small system-heap dma-buf import without GPU mapping or
+submission; the staged command and its limits are in [s22-exynos.md](s22-exynos.md). A successful import alone is not
+evidence of a working Metal or display path.
 # GPU: virtio-gpu 3D on the phone's Adreno
 
 **Hosted XNU default Metal runtime: `UniXNU/NativeMetal` (`NativeAdrenoMetalV2`, 2026-12-20).**

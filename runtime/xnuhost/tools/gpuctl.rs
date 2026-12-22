@@ -21,6 +21,9 @@
 //!                     CS_SUBMIT, the virtio fence retired); "gpu: self-test: PASS ..." lines, then "ok" or the FAIL line.
 //!                     --heap: the self-test's RAM is a /dev/dma_heap/system dma-buf instead of a udmabuf of a sealed
 //!                     memfd (ram-heap=1, the Galaxy A55's route B: its sgpu calls dma_buf->ops->get_flags unguarded)
+//!   gpuctl import-only [NODE]
+//!                     S22-only safe preflight: allocate 64 KiB from /dev/dma_heap/system and import it with
+//!                     DRM_IOCTL_PRIME_FD_TO_HANDLE; no mapping, context, command submission, or config write
 //! It stands where virtio_gpu.rs stands in xnuhost: the same renderer (gpu3d_kgsl.rs), a memfd of its own as the guest's
 //! RAM. Each step prints what it found; the last line is "ok" or the step that failed and why. Nothing is left behind:
 //! the KGSL contexts and the memory go with the process.
@@ -1355,6 +1358,30 @@ fn amdgpu(args: &[String]) -> i32 {
     }
 }
 
+/// S22-only, allocation/import-only check. Explicitly refuses other host identities and never enters the GPU command path.
+fn import_only(args: &[String]) -> i32 {
+    let node = args.first().map_or(xnuhost::gpu3d_amdgpu::DEFAULT_NODE, String::as_str);
+    let Ok(facts) = onebridges::hw::host_read("", "") else {
+        eprintln!("import-only: cannot read Android host identity; refusing");
+        return 2;
+    };
+    if onebridges::hw::host_match(&facts).is_none_or(|(row, _)| row.name != "galaxy-s22-exynos") {
+        eprintln!("import-only: S22 Exynos host identity not confirmed; refusing");
+        return 2;
+    }
+    let dev = xnuhost::gpu3d_amdgpu::System;
+    match xnuhost::gpu3d_amdgpu::selftest::import_only(&dev, node) {
+        Ok(line) => {
+            println!("PASS: {line}");
+            0
+        }
+        Err(line) => {
+            eprintln!("FAIL: {line}");
+            1
+        }
+    }
+}
+
 /// `gpuctl addon FILE [BUILD]`: whether a gpuaddon (the kernel's `kernel.kc.gpuaddon`, or `oneios-tool ios gpuaddon`'s
 /// output) carries the Galaxy A56's Metal plug-in as xnuhost's GPU choice reads it (gpu3d_amdgpu::plugin_in_addon), and
 /// for which image build; with BUILD (e.g. 20F66) its oneios-target must name it. Reads the file only; the exit status.
@@ -1395,12 +1422,15 @@ fn main() {
     if what == "amdgpu" {
         std::process::exit(amdgpu(&args[2..]));
     }
+    if what == "import-only" {
+        std::process::exit(import_only(&args[2..]));
+    }
     if what == "addon" {
         std::process::exit(addon(&args[2..]));
     }
     let all = what == "all";
     if !all && !["nodes", "routes", "probe", "submit", "large"].contains(&what) {
-        eprintln!("usage: gpuctl [nodes|routes|probe|submit|large] [-v]\n       gpuctl amdgpu [NODE] [--heap] [-v]\n       gpuctl addon FILE [BUILD]");
+        eprintln!("usage: gpuctl [nodes|routes|probe|submit|large] [-v]\n       gpuctl amdgpu [NODE] [--heap] [-v]\n       gpuctl import-only [NODE]\n       gpuctl addon FILE [BUILD]");
         std::process::exit(2);
     }
     // The whole run is KGSL's. Without /dev/kgsl-3d0 every step after `nodes` fails on the same missing node, so the
