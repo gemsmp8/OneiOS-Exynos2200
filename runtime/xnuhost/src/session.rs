@@ -641,6 +641,20 @@ fn ro_bind(paths: &[String]) -> i32 {
     }
 }
 
+fn versions_line(config: &Config, app: Option<&str>) -> String {
+    let versions = crate::imageset::versions_line(&config.runtime, &config.image, app);
+    let source = if config.engine == config::Engine::Ikernel {
+        format!(
+            "selected native root {:?} (kernel, kernel.kc and image describe the hosted stage)",
+            config.ikernel.root
+        )
+    } else {
+        format!("selected XNU kernel {:?}", config.kernel)
+    };
+    // Keep the engine at the end for the log reader's engine detection.
+    format!("{versions}, {source}, engine {}", config.engine)
+}
+
 /// The program (main.c's main): the exit code.
 pub fn main() -> i32 {
     let argv: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -699,13 +713,7 @@ pub fn main() -> i32 {
     }
     // Which runtime, kernel, image and app made this log (docs/booter.md 2.9b); again in the stop summary.
     let app = std::env::var(crate::imageset::APP_VERSION_ENV).ok();
-    logi!(
-        "{}",
-        VERSIONS.get_or_init(|| {
-            let versions = crate::imageset::versions_line(&config.runtime, &config.image, app.as_deref());
-            format!("{versions}, engine {}", config.engine)
-        })
-    );
+    logi!("{}", VERSIONS.get_or_init(|| versions_line(&config, app.as_deref())));
     if config.init_only {
         if config.engine != config::Engine::Xnu
             || config.gpu != config::Gpu::TwoD
@@ -1160,6 +1168,22 @@ fn end_session() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions_line_reports_the_source_selected_by_each_engine() {
+        let mut config = Config::new();
+        config.kernel = "/image/selected.kc".into();
+        config.ikernel.root = "/stage/selected root".into();
+        let hosted = versions_line(&config, Some("114"));
+        assert!(hosted.ends_with(", app versionCode 114, selected XNU kernel \"/image/selected.kc\", engine xnu"));
+
+        config.engine = config::Engine::Ikernel;
+        let native = versions_line(&config, Some("114"));
+        assert!(native.ends_with(concat!(
+            ", app versionCode 114, selected native root \"/stage/selected root\" ",
+            "(kernel, kernel.kc and image describe the hosted stage), engine ikernel"
+        )));
+    }
 
     #[test]
     fn stop_keeps_the_first() {

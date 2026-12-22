@@ -1156,10 +1156,30 @@ can take longer for a large photo library.
 
 After the fresh preflight passes, choose **Switch to iOS 27.3** in the normal
 safety dialog or **Later** to stay in One UI. Check the native version on the
-iOS page. The hosted image still reports 24B156. If iOS asks to finish setup,
-follow the prompts without erasing the phone. Check your photos, documents,
-app data and preferences, then launch OneiOS. The two copies have independent
-data after the switch. **Remove the iOS files** deletes both installations.
+iOS page. If iOS asks to finish setup, follow the prompts without erasing the
+phone. Check your photos, documents, app data and preferences, then launch
+OneiOS. The two copies have independent data after the switch. **Remove the
+iOS files** deletes both installations.
+
+The `xnuhost` `versions:` line reports the selected native root for
+`engine ikernel`. Its `kernel`, `kernel.kc`, and `image` fields report the hosted
+runtime and image metadata, which can still show 24B156. Run the following
+on the phone as root to confirm the build of a stopped default native root.
+
+```sh
+/data/local/tmp/oneios/runtime/bin/oneios-tool phone ikernel update-v54 --local /data/local/tmp/oneios --check
+```
+
+The command reports `iKernel: installed 24C69` for a prepared 27.3 root.
+In `engine xnu` the line reports the resolved XNU kernel path, including any
+override. The `kernel` field describes the runtime package's default build.
+A hosted 27.3 image uses the matching prelinked collection from the
+[hosted 24C69 support](releases.md#hosted-xnu-ios-273-24c69-support).
+For the default image kernel, compare `oneios-tool phone sums` with the
+collection's `kernel.kc.build.json`. Its output `sha256` identifies the
+collection. Compare `inputs.kernelcache.sha256` with `kernelcache_sha256`
+in the [24C69 profile](../kernel/unixnu/profiles/os/ios-27.3-24C69/profile.toml)
+to identify the firmware input.
 
 **Delete the old copy.** When iOS 27.3 works, OneOS's iOS page shows **Delete the old iOS 27.2.1 copy** with the
 space it uses. It deletes the old system, its disk and its copy of the iOS data; there is no way back to 27.2.1
