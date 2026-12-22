@@ -2266,6 +2266,18 @@ pub fn a56_addon(metal: &Path, gl: Option<&Path>) -> Result<(Vec<u8>, Vec<String
 /// page_size, identifier, minos), "cdhashes" and "sources" (each SOURCE `NAME` is external/NAME's HEAD in ROOT, or
 /// `NAME=COMMIT` as given: a source outside external/, as iOSPlus10's NegroniGL).
 pub fn bundle_record(root: &Path, bundle: &Path, record: &Path, target: &str, sources: &[String]) -> Result<()> {
+    let target_marker = bundle.join("oneios-target");
+    if bundle.file_name().is_some_and(|name| name.to_string_lossy().starts_with("OneiOSRadeon")) {
+        let bundled_target = std::fs::read_to_string(&target_marker)
+            .with_context(|| format!("{}: Radeon bundle is missing its oneios-target", bundle.display()))?;
+        let bundled_target = bundled_target.trim();
+        if bundled_target != target {
+            bail!(
+                "{}: requested bundle record target {target:?} does not match oneios-target {bundled_target:?}",
+                bundle.display()
+            );
+        }
+    }
     let mut files = Map::new();
     let mut stack = vec![(bundle.to_path_buf(), String::new())];
     while let Some((dir, rel)) = stack.pop() {
@@ -2570,6 +2582,17 @@ mod tests {
         // any other folder name is the Adreno plug-in, as before
         assert_eq!(addon_bundle_name(Path::new("out/userland-rt/NativeAdrenoMetal.bundle")), "NativeAdrenoMetal");
         assert_eq!(addon_bundle_name(Path::new("x/OneiOSRadeonMetalX.bundle")), "NativeAdrenoMetal");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn radeon_bundle_record_refuses_a_mismatched_target() {
+        let dir = std::env::temp_dir().join(format!("oneios-ios-addon-target-{}", std::process::id()));
+        let bundle = dir.join("OneiOSRadeonMetal.bundle");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(bundle.join("oneios-target"), b"iPhone10,3 20F66\n").unwrap();
+        let result = bundle_record(&dir, &bundle, &dir.join("record.json"), "iPhone18,2 24B156", &[]);
+        assert!(result.unwrap_err().to_string().contains("does not match oneios-target"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

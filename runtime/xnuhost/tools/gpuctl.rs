@@ -22,8 +22,8 @@
 //!                     --heap: the self-test's RAM is a /dev/dma_heap/system dma-buf instead of a udmabuf of a sealed
 //!                     memfd (ram-heap=1, the Galaxy A55's route B: its sgpu calls dma_buf->ops->get_flags unguarded)
 //!   gpuctl import-only [NODE]
-//!                     S22-only safe preflight: allocate 64 KiB from /dev/dma_heap/system and import it with
-//!                     DRM_IOCTL_PRIME_FD_TO_HANDLE; no mapping, context, command submission, or config write
+//!                     S22-only import probe. Currently fails closed: the public S5E9925 source matching
+//!                     MarinerKMD_LSEV13 has an unguarded dma_buf->ops->get_flags call and system_heap lacks it.
 //! It stands where virtio_gpu.rs stands in xnuhost: the same renderer (gpu3d_kgsl.rs), a memfd of its own as the guest's
 //! RAM. Each step prints what it found; the last line is "ok" or the step that failed and why. Nothing is left behind:
 //! the KGSL contexts and the memory go with the process.
@@ -1358,9 +1358,8 @@ fn amdgpu(args: &[String]) -> i32 {
     }
 }
 
-/// S22-only, allocation/import-only check. Explicitly refuses other host identities and never enters the GPU command path.
-fn import_only(args: &[String]) -> i32 {
-    let node = args.first().map_or(xnuhost::gpu3d_amdgpu::DEFAULT_NODE, String::as_str);
+/// S22-only import probe. Fails closed until the installed SGPU/system-heap callback compatibility is established.
+fn import_only(_args: &[String]) -> i32 {
     let Ok(facts) = onebridges::hw::host_read("", "") else {
         eprintln!("import-only: cannot read Android host identity; refusing");
         return 2;
@@ -1369,17 +1368,12 @@ fn import_only(args: &[String]) -> i32 {
         eprintln!("import-only: S22 Exynos host identity not confirmed; refusing");
         return 2;
     }
-    let dev = xnuhost::gpu3d_amdgpu::System;
-    match xnuhost::gpu3d_amdgpu::selftest::import_only(&dev, node) {
-        Ok(line) => {
-            println!("PASS: {line}");
-            0
-        }
-        Err(line) => {
-            eprintln!("FAIL: {line}");
-            1
-        }
-    }
+    // PRIME_FD_TO_HANDLE enters Samsung's SGPU dma-buf import callback in the kernel. The available S5E9925
+    // source matching MarinerKMD_LSEV13 dereferences dma_buf->ops->get_flags without checking it, while its
+    // system heap ops table does not provide get_flags. Until that tree is tied to the installed kernel or the
+    // exact installed source proves the callback exists, even this allocation/import-only probe can panic.
+    eprintln!("import-only: refusing; S22 installed SGPU/system-heap get_flags compatibility is unverified and PRIME import may dereference a missing callback");
+    3
 }
 
 /// `gpuctl addon FILE [BUILD]`: whether a gpuaddon (the kernel's `kernel.kc.gpuaddon`, or `oneios-tool ios gpuaddon`'s

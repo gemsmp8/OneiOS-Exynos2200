@@ -41,15 +41,17 @@ The non-guest self-test exists as `gpuctl amdgpu NODE --heap`. It allocates temp
 
 ### Allocation and import check (no GPU submission)
 
-The focused `gpuctl import-only NODE` command is the first S22-specific GPU operation to use after staging a runtime that contains it. It confirms the host identity resolves to `galaxy-s22-exynos`, opens `/dev/dma_heap/system`, allocates one 64 KiB dma-buf using `DMA_HEAP_IOCTL_ALLOC` (`len=65536`, `fd_flags=O_RDWR`, `heap_flags=0`), checks `DRM_IOCTL_VERSION` on the explicit render node, and imports the dma-buf using `DRM_IOCTL_PRIME_FD_TO_HANDLE` (`flags=0`). It closes the GEM handle and both file descriptors on exit. On failure it prints the ioctl name and numeric errno. It does not issue `AMDGPU_INFO`, `GEM_VA`, context, BO-list, sync, or command ioctls and does not read or write the OneiOS config.
+The focused `gpuctl import-only NODE` command currently fails closed before opening a device or allocating memory. Do not stage or run an older runtime build that still performs the import: the import itself can panic the kernel.
 
-After the S22 kernel import path is reviewed and the runtime is staged, run:
+The publicly available [ExtremeXT/android_kernel_samsung_s5e9925](https://github.com/ExtremeXT/android_kernel_samsung_s5e9925) `lineage-23.2` tree contains `drivers/gpu/drm/samsung/sgpu/amdgpu_dma_buf.c` identifying `MarinerKMD_LSEV13`. Its non-native PRIME import path creates an SG GEM object and calls `dma_buf->ops->get_flags(dma_buf, &flags)` without a null check. Its `drivers/dma-buf/heaps/system_heap.c` exports a `system_heap_buf_ops` table without `.get_flags`. If that source matches the installed S22 kernel, the current probe's `DMA_HEAP_IOCTL_ALLOC` (64 KiB, `O_RDWR`, heap flags 0) followed by `DRM_IOCTL_PRIME_FD_TO_HANDLE` (flags 0) can null-dereference in kernel context. The prior A55 report has the same unguarded SGPU callback failure class, but that A55 used its Samsung system heap whose ops did supply `get_flags`; udmabuf lacked it. The heap-side details therefore differ, while the callback assumption in SGPU is the shared hazard.
 
-```sh
-adb shell su -c '/data/local/tmp/oneios/runtime/bin/gpuctl import-only /dev/dri/renderD128'
-```
+This public tree is a community Lineage source candidate, not provenance proof for the currently installed One UI kernel. Before the test can be cleared, obtain the phone's exact kernel release/build identity and AP firmware build, the matching Samsung Open Source Release Center source package and patches for SM-S901B, the SGPU and DMA-heap sources from that package, and (if SGPU is modular) the installed `sgpu.ko`/`vendor_dlkm` build identity or hash. The existing report records only the driver version string, not those identifiers. Until matched source or device evidence establishes a non-null callback, keep the command fail-closed.
 
-Capture `adb shell su -c dmesg` before and after. A pass establishes only allocation and PRIME import for this 64 KiB heap buffer. It does not establish GPU mapping, synchronization, command execution, Metal, or display safety. A failure at `DMA_HEAP_IOCTL_ALLOC` is a heap allocation issue; a failure at `DRM_IOCTL_PRIME_FD_TO_HANDLE` is the SGPU import compatibility result. Do not proceed to `gpuctl amdgpu ... --heap` unless the import passes and the device kernel source/import path has been reviewed for the A55 `get_flags` hazard.
+Do not run an import command yet. After exact installed kernel source proves the heap dma-buf ops provide `get_flags` (or a kernel-side safe fix is installed through the approved development flow), rebuild and stage the runtime. Only then, with explicit authorization for phone testing, capture logs and invoke the test. This task does not authorize phone operations.
+
+For a future authorized test, capture pre-test logs with `adb logcat -d -b all -v threadtime > before-logcat.txt` and `adb shell su -c dmesg > before-dmesg.txt`. Then invoke `adb shell su -c '/data/local/tmp/oneios/runtime/bin/gpuctl import-only /dev/dri/renderD128'` only after the source gate is cleared, followed by equivalent `after-logcat.txt` and `after-dmesg.txt` captures. The current fail-closed binary returns 3 without touching DMA-heap or DRM devices.
+
+A pass would establish only allocation and PRIME import for this 64 KiB heap buffer. It would not establish GPU mapping, synchronization, command execution, Metal, or display safety. A failure at `DMA_HEAP_IOCTL_ALLOC` is a heap allocation issue; a failure at `DRM_IOCTL_PRIME_FD_TO_HANDLE` is the SGPU import compatibility result. Do not proceed to any submission test as part of this investigation.
 
 ### iOS 27 Metal port boundary
 
@@ -57,7 +59,7 @@ The current `userland/metal-amd` build is explicitly pinned to iOS 16.5: `build.
 
 The migration needs a separate target build with 24B156 stubs, a versioned target record, and a guest interface audit against the exact iOS 27 kernel collection and dyld cache: accelerator service matching, user-client open and method ABI, Metal device/command/resource calls reached by SpringBoard, and surface ownership/presentation. The hosted kernel side must expose the expected `IOAcceleratorES` service and `AGXDeviceUserClient` method tunnel with the same vdrm ABI/capset; the Android host must then serve that protocol through the verified SGPU path. Do not retarget the 20F66 code by changing only its minimum OS or bundle target: that would leave its private hooks and interfaces unverified. A separate 24B156 plug-in may be feasible, but its required interface changes cannot be stated precisely until those iOS 27 artifacts are inspected. Keep the S22 `gpu=2d` default until the import check, command submission, plugin build, guest boot and hardware frame evidence all pass.
 
-If the S22 SGPU import path is cleared for testing, the first on-device GPU test should be explicit and use the heap, never udmabuf: `adb shell su -c '/data/local/tmp/oneios/runtime/bin/gpuctl amdgpu /dev/dri/renderD128 --heap'`. Capture `adb logcat -d -b all -v threadtime` and `adb shell su -c dmesg` immediately before and after. This test remains separate from the session profile; do not change `gpu=2d` or set `ram-heap=1` for the guest until the DMA-heap renderer path passes and the 24B156 plug-in exists.
+Do not run `gpuctl amdgpu` or any GPU submission test. Keep `gpu=2d` and do not change the S22 profile as part of this investigation.
 
 ## Runtime preflight and init-only check
 
