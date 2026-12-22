@@ -18,8 +18,7 @@ use anyhow::{bail, Context, Result};
 use regex::{Captures, Regex};
 
 /// The archives the hosted kernel force-loads beside the committed ones, in this order (the link order).
-pub const FORCE_LOADED: [&str; 10] =
-    ["gpu", "aes", "keystore", "fairplay", "net", "hid", "audio", "codec", "baseband", "display"];
+pub const FORCE_LOADED: [&str; 9] = ["gpu", "aes", "keystore", "fairplay", "net", "hid", "audio", "codec", "baseband"];
 
 fn read(path: &Path) -> Result<String> {
     let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
@@ -179,7 +178,8 @@ mod tests {
         assert!(loads.starts_with(
             " -Wl,-force_load,{tree}/build/oneios-gpu/liboneiosgpu.a -Wl,-force_load,{tree}/build/oneios-aes/"
         ));
-        assert!(loads.ends_with(" -Wl,-force_load,{tree}/build/oneios-display/liboneiosdisplay.a"));
+        assert!(!FORCE_LOADED.contains(&"display")); // XNU_NATIVE_LEGACY_DISPLAY adds its own native-legacy-display archive.
+        assert!(out.ends_with("CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y\n"));
         assert_eq!(
             defconfig("CONFIG_A=y\n").unwrap_err().to_string(),
             "build-hosted: the hosted defconfig has no CONFIG_XNU_EXTRA_LD_ARCHIVES"
