@@ -14,7 +14,7 @@
 //! The writers (touch, keys, sensors) share the socket's write half under a lock; a write that cannot finish in
 //! [`SEND_TIMEOUT_MS`] (ikernel stopped reading) ends the link rather than holding the input thread.
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -337,21 +337,29 @@ impl Panel {
             match msg {
                 PanelMsg::Frame { width, height, seq } => {
                     let n = msg.payload_len();
+                    logi!("ikernel: IDFB receive publication_seq={} {}x{} expected={} stride={} bytes_per_pixel=4", seq, width, height, n, (width as usize).saturating_mul(4));
                     if pixels_buf.len() != n {
                         pixels_buf.resize(n, 0); // once per size: the same buffer every frame
                     }
-                    if let Err(e) = s.read_exact(&mut pixels_buf) {
-                        logi!("ikernel: panel link ended in a frame ({})", e);
+                    let (received, read_result) = read_exact_count(&mut s, &mut pixels_buf);
+                    if let Err(e) = read_result {
+                        logi!("ikernel: IDFB drop publication_seq={} received={} expected={} error={}", seq, received, n, e);
                         break;
                     }
+                    logi!("ikernel: IDFB payload publication_seq={} received={} expected={} complete=true", seq, received, n);
+                    if seq % 120 == 1 {
+                        let counts = pixel_counts(&pixels_buf);
+                        logi!("ikernel: IDFB content publication_seq={} pixels={} black={} nonzero={} all_rgb_black={}", seq, counts.pixels, counts.black, counts.nonzero, counts.all_zero);
+                    }
                     let t0 = xh_core::time::monotonic_ns();
-                    let shown = self.present(&pixels_buf, width as usize, height as usize);
+                    let shown = self.present(&pixels_buf, width as usize, height as usize, seq);
                     stats.note(shown, xh_core::time::monotonic_ns() - t0, seq, self.strips.threads());
                 }
                 PanelMsg::Power { on, refresh_hz } => {
                     let mode = classify_power(on, refresh_hz);
                     self.panel_on.store(mode != PowerMode::Off, Ordering::Release);
                     self.panel_aod.store(mode == PowerMode::Aod, Ordering::Release);
+                    display::idfb_panel_power(mode != PowerMode::Off, mode == PowerMode::Aod);
                     let label = match mode {
                         PowerMode::Off => "off",
                         PowerMode::Aod => "aod (dimmed)",
@@ -390,17 +398,22 @@ impl Panel {
     }
 
     /// One RGBA frame onto the panel. False: no panel frame (headless), scanout owns KMS, or a format it cannot take.
-    fn present(&self, src: &[u8], sw: usize, sh: usize) -> bool {
+    fn present(&self, src: &[u8], sw: usize, sh: usize, seq: u32) -> bool {
         if self.scanout_owns_kms() {
+            logi!("ikernel: IDFB drop publication_seq={} reason=scanout_owns_kms", seq);
             return false;
         }
-        let Some(frame) = display::get() else { return false };
+        let Some(frame) = display::get() else {
+            logi!("ikernel: IDFB drop publication_seq={} reason=no_display_frame", seq);
+            return false;
+        };
         let full = (0, 0, frame.width, frame.height);
         let strips = &self.strips;
         // Avoid double-tinting when hardware CRTC CTM is already applying the colour matrix.
         let color = if display::color_matrix_supported() { None } else { self.color_matrix() };
         let mut write = |view: &display::Frame, rect: (u32, u32, u32, u32)| -> bool {
             if view.format != pixels::BGRX8 {
+                logi!("ikernel: IDFB drop publication_seq={} reason=unsupported_format", seq);
                 return false;
             }
             let (dst, stride, dw, dh) = (view.as_ptr() as usize, view.stride as usize, view.width, view.height);
@@ -426,20 +439,67 @@ impl Panel {
                     }
                 }
             });
+            if seq % 120 == 1 && color.is_none() {
+                let matches = conversion_sample_matches(src, sw, sh, dst as *const u8, stride, dw as usize, dh as usize);
+                logi!("ikernel: IDFB conversion publication_seq={} rgba_to_bgrx_sample={} src={}x{} dst={}x{} stride={}", seq, if matches { "ok" } else { "mismatch" }, sw, sh, dw, dh, stride);
+            } else if seq % 120 == 1 {
+                logi!("ikernel: IDFB conversion publication_seq={} color_matrix=active verification=skipped", seq);
+            }
             true
         };
-        match display::scanout_write(full, &mut write) {
-            Some(ok) => ok,
+        match display::scanout_write_idfb(full, seq, &mut write) {
+            Some(ok) => {
+                if !ok { logi!("ikernel: IDFB drop publication_seq={} reason=display_write_failed", seq); }
+                ok
+            }
             None => {
                 // A panel that needs fitting: the frame into xnuhost's shadow, then its flush scales it.
                 if !write(&frame, full) {
                     return false;
                 }
-                display::flush(0, 0, frame.width, frame.height);
+                display::flush_idfb(0, 0, frame.width, frame.height, seq);
                 true
             }
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PixelCounts { pixels: usize, black: usize, nonzero: usize, all_zero: bool }
+
+fn pixel_counts(rgba: &[u8]) -> PixelCounts {
+    let mut black = 0;
+    let mut nonzero = 0;
+    for px in rgba.chunks_exact(4) {
+        if px[0] == 0 && px[1] == 0 && px[2] == 0 { black += 1; }
+        if px[0] != 0 || px[1] != 0 || px[2] != 0 { nonzero += 1; }
+    }
+    PixelCounts { pixels: rgba.len() / 4, black, nonzero, all_zero: black == rgba.len() / 4 }
+}
+
+fn read_exact_count(reader: &mut impl Read, dst: &mut [u8]) -> (usize, io::Result<()>) {
+    let mut received = 0;
+    while received < dst.len() {
+        match reader.read(&mut dst[received..]) {
+            Ok(0) => return (received, Err(io::Error::from(io::ErrorKind::UnexpectedEof))),
+            Ok(n) => received += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return (received, Err(e)),
+        }
+    }
+    (received, Ok(()))
+}
+
+fn conversion_sample_matches(src: &[u8], sw: usize, sh: usize, dst: *const u8, stride: usize, dw: usize, dh: usize) -> bool {
+    let (cw, ch) = (sw.min(dw), sh.min(dh));
+    if cw == 0 || ch == 0 { return false; }
+    let points = [(0, 0), (cw / 2, ch / 2), (cw - 1, ch - 1)];
+    points.into_iter().all(|(x, y)| {
+        let si = (y * sw + x) * 4;
+        let di = y * stride + x * 4;
+        // SAFETY: conversion just wrote the destination frame; source length is validated by the wire dimensions.
+        unsafe { *dst.add(di) == src[si + 2] && *dst.add(di + 1) == src[si + 1] && *dst.add(di + 2) == src[si] && *dst.add(di + 3) == 0xff }
+    })
 }
 
 /// The panel frames' line every 10 s: `ikernel: panel frames N in 10 s, convert avg/max X/Y ms on T threads`.
@@ -502,6 +562,29 @@ mod tests {
     fn rgba_becomes_bgrx() {
         let px = u32::from_le_bytes([0x11, 0x22, 0x33, 0x44]); // R G B A
         assert_eq!(rgba_to_bgrx(px).to_le_bytes(), [0x33, 0x22, 0x11, 0xff]);
+    }
+
+    #[test]
+    fn privacy_counts_and_conversion_sampling_are_correct() {
+        let rgba = [0, 0, 0, 255, 7, 0, 2, 255, 0, 0, 0, 0];
+        assert_eq!(pixel_counts(&rgba), PixelCounts { pixels: 3, black: 2, nonzero: 1, all_zero: false });
+        assert!(pixel_counts(&[0, 0, 0, 255, 0, 0, 0, 255]).all_zero);
+        let src = [1, 2, 3, 4, 9, 8, 7, 6];
+        let mut dst = [0u8; 8];
+        // SAFETY: one source row and one destination row, both two pixels wide.
+        unsafe { convert_rows(&src, 2, 1, dst.as_mut_ptr(), 8, (2, 1), (0, 0, 2, 1), 0..1) };
+        assert!(conversion_sample_matches(&src, 2, 1, dst.as_ptr(), 8, 2, 1));
+        dst[0] ^= 1;
+        assert!(!conversion_sample_matches(&src, 2, 1, dst.as_ptr(), 8, 2, 1));
+    }
+
+    #[test]
+    fn counted_read_reports_partial_payload_length() {
+        let mut reader = &b"abc"[..];
+        let mut dst = [0u8; 5];
+        let (received, result) = read_exact_count(&mut reader, &mut dst);
+        assert_eq!(received, 3);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
     }
 
     #[test]
