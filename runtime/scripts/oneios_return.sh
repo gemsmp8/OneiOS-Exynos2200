@@ -1052,7 +1052,7 @@ fi
 # with it, and the boot animation covers One UI's start. Each must come back,
 # or the phone reboots.
 COMPOSER_SVC=""
-for c in vendor.qti.hardware.display.composer vendor.hwcomposer-3; do
+for c in vendor.hwcomposer-2-4 vendor.qti.hardware.display.composer vendor.hwcomposer-3; do
     [ -n "$(getprop init.svc.$c)" ] && { COMPOSER_SVC=$c; break; }
 done
 [ -n "$COMPOSER_SVC" ] || COMPOSER_SVC=$(getprop | sed -n 's/^\[init\.svc\.\([^]]*\)\]: \[running\]$/\1/p' | grep -m1 -E 'hwcomposer|display\.composer|graphics\.composer')
