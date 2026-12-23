@@ -17,6 +17,13 @@ use super::*;
 
 const CASE: &str = "XH_DISPLAY_CASE";
 
+#[test]
+fn drm_wake_creation_failure_is_not_silently_ignored() {
+    assert!(drm_wake_fd_with(false, || panic!("inactive DRM must not allocate a wake fd")).unwrap().is_none());
+    let error = drm_wake_fd_with(true, || Err(std::io::Error::from_raw_os_error(libc::EMFILE))).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::EMFILE));
+}
+
 /// Runs `body` in a child process with `case` set (the test's name `name`); in that child, runs it.
 fn in_child(name: &str, case: &str, body: impl FnOnce(&Path)) {
     if let Ok(c) = std::env::var(CASE) {

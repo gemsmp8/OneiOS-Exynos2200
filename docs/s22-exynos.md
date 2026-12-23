@@ -35,6 +35,42 @@ authorized future takeover, the expected startup lines are `display: KMS sysfs c
 `display: selected KMS card /dev/dri/card1`. The subsequent `display: KMS 1080x2340@...` mode line verifies
 modesetting. Resource counts and connector status help identify a failure between those points.
 
+### GPU-host to physical-panel presentation
+
+Guest GPU command-buffer “present” counters and physical KMS presentation are different stages. The normal host
+display path is: virtio-gpu guest surface → `frame_shown_check` (guest-readiness/content observation) → `drm_post`
+mailbox → `xh-drm-copy` copies guest pixels into an XRGB8888 DRM dumb framebuffer → `Chain::queue_ready` →
+`xh-drm-flip` submits an atomic plane `FB_ID` update (or a guarded legacy fallback) → sync-file fence or
+`DRM_EVENT_FLIP_COMPLETE` retires the framebuffer. Successful guest GPU presents do not establish that the final
+KMS step ran or that the panel scanned out those pixels.
+
+The reported `36,899 attempted / 36,897 successful` guest presents and `1 queued / 0 committed / 0 completed` KMS
+frame therefore locate the observed stall after host-frame queueing and before a successful KMS ioctl return. Those
+counters cannot distinguish a flip worker that did not wake from an atomic ioctl blocked in the kernel; there was no
+per-submit trace in that runtime log. The code had one concrete silent failure mode: if `eventfd()` for the idle
+flip-worker wake source failed, the DRM backend still initialized with no wake fd, allowing a frame to remain queued
+forever. DRM startup now fails closed if that eventfd cannot be created. First-submit and first-completion lines plus
+the existing counters, connector/CRTC/plane route, and framebuffer format/pitch diagnostics make the next authorized
+device run distinguish worker wake, ioctl acceptance/failure, and completion behavior. This is a credible software
+failure mode addressed in userspace, not proof it caused the earlier session; a driver-side atomic ioctl hang remains
+unresolved until those traces or kernel evidence are available.
+
+The kernel already reports `card1-DSI-1` connected/enabled and 1080×2340 panel modes, so the prior `card0` selection
+bug is corrected in source. Exact connector/CRTC/plane IDs, KMS format support, atomic property behavior, completion
+fence semantics, and real panel scanout are not present in the current repository evidence. The driver discovers
+the CRTC through the connector encoder and chooses a compatible primary plane by `possible_crtcs`/`type`; it does not
+hardcode IDs. The Qualcomm/Snapdragon optimizations in this shared implementation (SDE split SSPPs, `output_fence`,
+`RETIRE_FENCE`, and `frame_trigger_mode`) are property-gated. The exact Exynos DRM property names and completion-fence
+semantics have not been captured, so the existing generic property-name selection still needs hardware evidence; no
+Exynos-specific register or KMS mode workaround is justified by available source.
+
+Guest `session/ready` currently means that OneiOS observed a guest-owned frame with content (or the configured
+black-frame timeout); it is deliberately not a kernel-process-alive signal. That observation occurs before the
+physical KMS completion. The previous session’s missing readiness signal means the ready rule did not see its
+qualifying guest frame; successful Metal/GPU present counts alone do not satisfy it. The new KMS diagnostics are
+intended to correlate guest-frame readiness and actual physical presentation without changing the existing boot or
+One UI recovery policy.
+
 ## Radeon/AMDGPU compatibility findings
 
 The upstream Radeon path is `runtime/xnuhost/src/gpu3d_amdgpu.rs`: raw DRM/amdgpu ioctls, PRIME import of guest RAM dma-bufs, GEM VA mapping, BO lists, command submission/fences, and the `OneiOSRadeonMetal` guest plug-in. It is not a Vulkan-to-Metal renderer. `gpu=auto` can select this path on an SGPU host only when a matching GPU plug-in is present and the start-time self-test passes.

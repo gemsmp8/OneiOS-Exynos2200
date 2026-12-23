@@ -240,6 +240,8 @@ const DRM_BUFFERS: usize = 4;
 /// Commit N+1 is already queued in `msm_drm` waiting for Commit N's `ctl_done_irq` (`~6.65 ms`) and triggers `CTL_START`
 /// `~1.62 ms` before the next TE; 1 for `OUT_FENCE_PTR` / legacy `Present::Flip`).
 const MAX_INFLIGHT: usize = 2;
+static KMS_FIRST_SUBMIT_TRACED: AtomicBool = AtomicBool::new(false);
+static KMS_FIRST_COMPLETION_TRACED: AtomicBool = AtomicBool::new(false);
 
 /// One asynchronous KMS commit in flight (completed by a sync_file `fence` or by `DRM_EVENT_FLIP_COMPLETE`).
 #[derive(Debug)]
@@ -3969,6 +3971,20 @@ fn drm_init(c: &Config) -> Result<Drm, ()> {
             continue;
         }
         let crtc_idx = crtcs.iter().take(res.count_crtcs.min(16) as usize).position(|&c| c == crtc).unwrap_or(0);
+        logi!(
+            "display: KMS route card={} connector={} type={}-{} encoder={} possible_crtcs={:#x} crtc={} index={} mode={}x{}@{}",
+            card_path,
+            connector,
+            conn.connector_type,
+            conn.connector_type_id,
+            enc.encoder_id,
+            enc.possible_crtcs,
+            crtc,
+            crtc_idx,
+            mode.hdisplay,
+            mode.vdisplay,
+            kms::mode_hz(&mode)
+        );
         let mut bufs = Vec::with_capacity(DRM_BUFFERS);
         let mut pitch = 0u32;
         for k in 0..DRM_BUFFERS {
@@ -4324,7 +4340,7 @@ fn drm_init(c: &Config) -> Result<Drm, ()> {
             }
         };
         logi!(
-            "display: KMS {}x{}@{} ('{}', clock {} kHz, vrefresh {}) on connector {}, crtc {} ({} buffers: {})",
+            "display: KMS {}x{}@{} ('{}', clock {} kHz, vrefresh {}) on connector {}, crtc {} ({} buffers: {}, fb format XRGB8888 fourcc {:#010x}, pitch {} bytes)",
             mode.hdisplay,
             mode.vdisplay,
             target_hz,
@@ -4340,7 +4356,9 @@ fn drm_init(c: &Config) -> Result<Drm, ()> {
                 "a frame is copied while the flip before it waits for its vblank"
             } else {
                 "a frame waits for the flip before it"
-            }
+            },
+            kms::DRM_FORMAT_XRGB8888,
+            pitch
         );
         let panel_vrr = panel_vrr::PanelVrr::init(panel_vrr::vrr_auto(c));
         let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
@@ -4430,6 +4448,31 @@ fn drm_wake_flip_thread(d: &Display) {
     }
 }
 
+/// A DRM display must have a wake source: the flip worker sleeps indefinitely while idle, and a ready buffer does
+/// not produce a DRM fd event until after the worker submits it. Silently continuing without this eventfd leaves the
+/// first frame permanently queued (queued=1, committed=0).
+fn drm_wake_fd_with(
+    active: bool,
+    create: impl FnOnce() -> std::io::Result<OwnedFd>,
+) -> std::io::Result<Option<OwnedFd>> {
+    if !active {
+        return Ok(None);
+    }
+    create().map(Some)
+}
+
+fn drm_wake_fd(active: bool) -> std::io::Result<Option<OwnedFd>> {
+    drm_wake_fd_with(active, || {
+        // SAFETY: creates a new nonblocking eventfd owned by this process.
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `eventfd` returned a new descriptor owned by this function.
+        Ok(unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd) })
+    })
+}
+
 /// Parameters extracted under `Mutex<Drm>` for one unlocked KMS commit ioctl on `drm_events_main`.
 #[derive(Clone, Copy)]
 struct PendingCommit {
@@ -4455,6 +4498,17 @@ enum CommitResult {
 /// Runs one KMS commit ioctl (`DRM_IOCTL_MODE_ATOMIC`, `PAGE_FLIP`, or `SETCRTC`) **without holding `Mutex<Drm>`**
 /// so `xh-drm-copy` is never blocked if `msm_drm` sleeps inside a commit ioctl.
 fn drm_commit_unlocked(raw: RawFd, c: PendingCommit) -> CommitResult {
+    if !KMS_FIRST_SUBMIT_TRACED.swap(true, Ordering::AcqRel) {
+        logi!(
+            "display: KMS first submit begin {:?} seq={} fb={} plane={} crtc={} connector={}",
+            c.present,
+            c.flip_seq,
+            c.fb,
+            c.atomic.map_or(0, |target| target.plane),
+            c.crtc,
+            c.connector
+        );
+    }
     match c.present {
         Present::Atomic => {
             let Some(target) = c.atomic else {
@@ -5059,6 +5113,13 @@ fn drm_events_main() {
                 return;
             }
             if retired {
+                if !KMS_FIRST_COMPLETION_TRACED.swap(true, Ordering::AcqRel) {
+                    logi!(
+                        "display: KMS first completion observed via {} seq={}",
+                        if still_fences { "sync_file fence" } else { "DRM flip event" },
+                        fence_seq.or(event_seq).unwrap_or(0)
+                    );
+                }
                 d.drm_flipped.notify_all();
             }
             drm_take_commit(&mut drm)
@@ -6383,12 +6444,13 @@ pub fn init(c: &Config) -> Result<(u32, u32, u32), Failed> {
         drm_fit_state: Mutex::new(FitState::default()),
         runtime: c.runtime.clone(),
         headless: AtomicBool::new(false),
-        drm_wake: drm.as_ref().and_then(|_| {
-            // SAFETY: a new eventfd of ours, owned from here on.
-            let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-            // SAFETY: fd is open and ours alone.
-            (fd >= 0).then(|| unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd) })
-        }),
+        drm_wake: match drm_wake_fd(drm.is_some()) {
+            Ok(fd) => fd,
+            Err(e) => {
+                loge!("display: cannot create KMS flip-worker wake eventfd: {e}; refusing a display that could queue forever");
+                return Err(Failed);
+            }
+        },
         drm: drm.map(Mutex::new),
         drm_flipped: Condvar::new(),
         drm_write: Mutex::new(()),
