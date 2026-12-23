@@ -337,19 +337,44 @@ impl Panel {
             match msg {
                 PanelMsg::Frame { width, height, seq } => {
                     let n = msg.payload_len();
-                    logi!("ikernel: IDFB receive publication_seq={} {}x{} expected={} stride={} bytes_per_pixel=4", seq, width, height, n, (width as usize).saturating_mul(4));
+                    logi!(
+                        "ikernel: IDFB receive publication_seq={} {}x{} expected={} stride={} bytes_per_pixel=4",
+                        seq,
+                        width,
+                        height,
+                        n,
+                        (width as usize).saturating_mul(4)
+                    );
                     if pixels_buf.len() != n {
                         pixels_buf.resize(n, 0); // once per size: the same buffer every frame
                     }
                     let (received, read_result) = read_exact_count(&mut s, &mut pixels_buf);
                     if let Err(e) = read_result {
-                        logi!("ikernel: IDFB drop publication_seq={} received={} expected={} error={}", seq, received, n, e);
+                        logi!(
+                            "ikernel: IDFB drop publication_seq={} received={} expected={} error={}",
+                            seq,
+                            received,
+                            n,
+                            e
+                        );
                         break;
                     }
-                    logi!("ikernel: IDFB payload publication_seq={} received={} expected={} complete=true", seq, received, n);
+                    logi!(
+                        "ikernel: IDFB payload publication_seq={} received={} expected={} complete=true",
+                        seq,
+                        received,
+                        n
+                    );
                     if seq % 120 == 1 {
                         let counts = pixel_counts(&pixels_buf);
-                        logi!("ikernel: IDFB content publication_seq={} pixels={} black={} nonzero={} all_rgb_black={}", seq, counts.pixels, counts.black, counts.nonzero, counts.all_zero);
+                        logi!(
+                            "ikernel: IDFB content publication_seq={} pixels={} black={} nonzero={} all_rgb_black={}",
+                            seq,
+                            counts.pixels,
+                            counts.black,
+                            counts.nonzero,
+                            counts.all_zero
+                        );
                     }
                     let t0 = xh_core::time::monotonic_ns();
                     let shown = self.present(&pixels_buf, width as usize, height as usize, seq);
@@ -440,8 +465,18 @@ impl Panel {
                 }
             });
             if seq % 120 == 1 && color.is_none() {
-                let matches = conversion_sample_matches(src, sw, sh, dst as *const u8, stride, dw as usize, dh as usize);
-                logi!("ikernel: IDFB conversion publication_seq={} rgba_to_bgrx_sample={} src={}x{} dst={}x{} stride={}", seq, if matches { "ok" } else { "mismatch" }, sw, sh, dw, dh, stride);
+                let matches =
+                    conversion_sample_matches(src, sw, sh, dst as *const u8, stride, dw as usize, dh as usize);
+                logi!(
+                    "ikernel: IDFB conversion publication_seq={} rgba_to_bgrx_sample={} src={}x{} dst={}x{} stride={}",
+                    seq,
+                    if matches { "ok" } else { "mismatch" },
+                    sw,
+                    sh,
+                    dw,
+                    dh,
+                    stride
+                );
             } else if seq % 120 == 1 {
                 logi!("ikernel: IDFB conversion publication_seq={} color_matrix=active verification=skipped", seq);
             }
@@ -449,7 +484,9 @@ impl Panel {
         };
         match display::scanout_write_idfb(full, seq, &mut write) {
             Some(ok) => {
-                if !ok { logi!("ikernel: IDFB drop publication_seq={} reason=display_write_failed", seq); }
+                if !ok {
+                    logi!("ikernel: IDFB drop publication_seq={} reason=display_write_failed", seq);
+                }
                 ok
             }
             None => {
@@ -465,14 +502,23 @@ impl Panel {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct PixelCounts { pixels: usize, black: usize, nonzero: usize, all_zero: bool }
+struct PixelCounts {
+    pixels: usize,
+    black: usize,
+    nonzero: usize,
+    all_zero: bool,
+}
 
 fn pixel_counts(rgba: &[u8]) -> PixelCounts {
     let mut black = 0;
     let mut nonzero = 0;
     for px in rgba.chunks_exact(4) {
-        if px[0] == 0 && px[1] == 0 && px[2] == 0 { black += 1; }
-        if px[0] != 0 || px[1] != 0 || px[2] != 0 { nonzero += 1; }
+        if px[0] == 0 && px[1] == 0 && px[2] == 0 {
+            black += 1;
+        }
+        if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+            nonzero += 1;
+        }
     }
     PixelCounts { pixels: rgba.len() / 4, black, nonzero, all_zero: black == rgba.len() / 4 }
 }
@@ -490,15 +536,30 @@ fn read_exact_count(reader: &mut impl Read, dst: &mut [u8]) -> (usize, io::Resul
     (received, Ok(()))
 }
 
-fn conversion_sample_matches(src: &[u8], sw: usize, sh: usize, dst: *const u8, stride: usize, dw: usize, dh: usize) -> bool {
+fn conversion_sample_matches(
+    src: &[u8],
+    sw: usize,
+    sh: usize,
+    dst: *const u8,
+    stride: usize,
+    dw: usize,
+    dh: usize,
+) -> bool {
     let (cw, ch) = (sw.min(dw), sh.min(dh));
-    if cw == 0 || ch == 0 { return false; }
+    if cw == 0 || ch == 0 {
+        return false;
+    }
     let points = [(0, 0), (cw / 2, ch / 2), (cw - 1, ch - 1)];
     points.into_iter().all(|(x, y)| {
         let si = (y * sw + x) * 4;
         let di = y * stride + x * 4;
         // SAFETY: conversion just wrote the destination frame; source length is validated by the wire dimensions.
-        unsafe { *dst.add(di) == src[si + 2] && *dst.add(di + 1) == src[si + 1] && *dst.add(di + 2) == src[si] && *dst.add(di + 3) == 0xff }
+        unsafe {
+            *dst.add(di) == src[si + 2]
+                && *dst.add(di + 1) == src[si + 1]
+                && *dst.add(di + 2) == src[si]
+                && *dst.add(di + 3) == 0xff
+        }
     })
 }
 
@@ -693,7 +754,7 @@ mod tests {
         let owner = Arc::new(AtomicBool::new(true));
         panel.set_scanout_owner(owner.clone());
         assert!(panel.scanout_owns_kms());
-        assert!(!panel.present(&[0u8; 16], 2, 2));
+        assert!(!panel.present(&[0u8; 16], 2, 2, 0));
         owner.store(false, Ordering::Release);
         assert!(!panel.scanout_owns_kms());
     }

@@ -473,7 +473,12 @@ fn f16_to_f32(bits: u16) -> f32 {
 }
 
 /// Reads the picture into `out` as RGBA. Returns a hash of it, or 0 if there is none.
-fn scan(out: &mut Vec<u8>, width: &mut u32, height: &mut u32, source_stride: &mut u32) -> u64 {
+fn scan(
+    out: &mut Vec<u8>,
+    width: &mut u32,
+    height: &mut u32,
+    source_stride: &mut Option<u32>,
+) -> u64 {
     let lock_ptr = g_scanout_lock.load(Ordering::SeqCst);
     let unlock_ptr = g_scanout_unlock.load(Ordering::SeqCst);
     if lock_ptr.is_null() || unlock_ptr.is_null() {
@@ -570,7 +575,7 @@ fn scan(out: &mut Vec<u8>, width: &mut u32, height: &mut u32, source_stride: &mu
     unlock();
     *width = p.width;
     *height = p.height;
-    *source_stride = p.bytes_per_row;
+    *source_stride = u32::try_from(p.bytes_per_row).ok();
     let hash = h0
         ^ h1.wrapping_mul(0x9e3779b97f4a7c15)
         ^ h2.wrapping_mul(0xbf58476d1ce4e5b9)
@@ -688,7 +693,7 @@ extern "C" fn serve_client(arg: *mut c_void) -> *mut c_void {
             scanned_at = now_ms();
             let mut w = 0u32;
             let mut h = 0u32;
-            let mut source_stride = 0u32;
+            let mut source_stride = None;
             let hash = scan(&mut out, &mut w, &mut h, &mut source_stride);
             if hash == 0 || hash == sent_hash {
                 continue; // nothing to show, or the same picture again
@@ -708,7 +713,7 @@ extern "C" fn serve_client(arg: *mut c_void) -> *mut c_void {
                     if px[0] == 0 && px[1] == 0 && px[2] == 0 { black += 1; }
                     if px[0] != 0 || px[1] != 0 || px[2] != 0 { nonzero += 1; }
                 }
-                eprintln!("IDFB diagnostic publication_seq={} changes={} {}x{} expected={} payload={} source_stride={} rgba_stride={} black={} nonzero={} all_rgb_black={}", publication_seq, seen, w, h, expected, out.len(), source_stride, (w as usize).saturating_mul(4), black, nonzero, black == out.len() / 4);
+                eprintln!("IDFB diagnostic publication_seq={} changes={} {}x{} expected={} payload={} source_stride={:?} rgba_stride={} black={} nonzero={} all_rgb_black={}", publication_seq, seen, w, h, expected, out.len(), source_stride, (w as usize).saturating_mul(4), black, nonzero, black == out.len() / 4);
             }
             if !write_all(fd, hdr.as_ptr().cast(), size_of_val(&hdr)) || !write_all(fd, out.as_ptr(), out.len()) {
                 break;

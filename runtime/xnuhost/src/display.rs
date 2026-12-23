@@ -2220,7 +2220,24 @@ mod kms {
         object_props(raw, plane, OBJECT_PLANE)
             .into_iter()
             .filter(|(_, _, name)| {
-                matches!(name.as_str(), "FB_ID" | "CRTC_ID" | "SRC_X" | "SRC_Y" | "SRC_W" | "SRC_H" | "CRTC_X" | "CRTC_Y" | "CRTC_W" | "CRTC_H" | "alpha" | "pixel blend mode" | "rotation" | "COLOR_ENCODING" | "COLOR_RANGE")
+                matches!(
+                    name.as_str(),
+                    "FB_ID"
+                        | "CRTC_ID"
+                        | "SRC_X"
+                        | "SRC_Y"
+                        | "SRC_W"
+                        | "SRC_H"
+                        | "CRTC_X"
+                        | "CRTC_Y"
+                        | "CRTC_W"
+                        | "CRTC_H"
+                        | "alpha"
+                        | "pixel blend mode"
+                        | "rotation"
+                        | "COLOR_ENCODING"
+                        | "COLOR_RANGE"
+                )
             })
             .map(|(_, value, name)| (name, value))
             .collect()
@@ -4553,7 +4570,12 @@ fn drm_commit_unlocked(raw: RawFd, c: PendingCommit) -> CommitResult {
         logi!("display: IDFB submit publication_seq={} kms_seq={} fb={} plane={} fb_prop={} split_plane={:?} crtc={} connector={} mode={}x{} guest_panel_on={} guest_panel_aod={}", idfb, c.flip_seq, c.fb, c.atomic.map_or(0, |target| target.plane), c.atomic.map_or(0, |target| target.fb_prop), c.atomic.and_then(|target| target.split_plane).map_or(0, |(plane, _)| plane), c.crtc, c.connector, c.mode.hdisplay, c.mode.vdisplay, IDFB_GUEST_PANEL_ON.load(Ordering::Acquire), IDFB_GUEST_PANEL_AOD.load(Ordering::Acquire));
         if idfb % 120 == 1 {
             let plane = c.atomic.map_or(0, |target| target.plane);
-            logi!("display: IDFB plane properties pre_commit=true publication_seq={} plane={} values={:?}", idfb, plane, kms::idfb_plane_props(raw, plane));
+            logi!(
+                "display: IDFB plane properties pre_commit=true publication_seq={} plane={} values={:?}",
+                idfb,
+                plane,
+                kms::idfb_plane_props(raw, plane)
+            );
         }
     }
     if !KMS_FIRST_SUBMIT_TRACED.swap(true, Ordering::AcqRel) {
@@ -4645,11 +4667,30 @@ fn drm_apply_commit(d: &Display, drm: &mut Drm, c: PendingCommit, result: Commit
     }
     if let Some(idfb) = c.idfb_seq {
         match &result {
-            CommitResult::AtomicFenceOk(_) => logi!("display: IDFB atomic accepted publication_seq={} kms_seq={} fb={} out_fence=created", idfb, c.flip_seq, c.fb),
-            CommitResult::AtomicMissingFence => logi!("display: IDFB atomic accepted publication_seq={} kms_seq={} fb={} out_fence=missing", idfb, c.flip_seq, c.fb),
-            CommitResult::FlipOk | CommitResult::SetCrtcOk => logi!("display: IDFB commit accepted publication_seq={} kms_seq={} fb={}", idfb, c.flip_seq, c.fb),
+            CommitResult::AtomicFenceOk(_) => logi!(
+                "display: IDFB atomic accepted publication_seq={} kms_seq={} fb={} out_fence=created",
+                idfb,
+                c.flip_seq,
+                c.fb
+            ),
+            CommitResult::AtomicMissingFence => logi!(
+                "display: IDFB atomic accepted publication_seq={} kms_seq={} fb={} out_fence=missing",
+                idfb,
+                c.flip_seq,
+                c.fb
+            ),
+            CommitResult::FlipOk | CommitResult::SetCrtcOk => {
+                logi!("display: IDFB commit accepted publication_seq={} kms_seq={} fb={}", idfb, c.flip_seq, c.fb)
+            }
             CommitResult::Busy => {}
-            CommitResult::Failed(e) => loge!("display: IDFB commit failed publication_seq={} kms_seq={} fb={} errno={:?} error={}", idfb, c.flip_seq, c.fb, e.raw_os_error(), e),
+            CommitResult::Failed(e) => loge!(
+                "display: IDFB commit failed publication_seq={} kms_seq={} fb={} errno={:?} error={}",
+                idfb,
+                c.flip_seq,
+                c.fb,
+                e.raw_os_error(),
+                e
+            ),
         }
     }
     match result {
@@ -4887,10 +4928,21 @@ fn drm_frame_locked(
     }
     let (ready_now, replaced_seq) = drm.chain.queue_ready_tagged(b, idfb_seq);
     if let Some(old) = replaced_seq {
-        logi!("display: IDFB frame replaced old_publication_seq={} new_publication_seq={:?} buffer={}", old, idfb_seq, b);
+        logi!(
+            "display: IDFB frame replaced old_publication_seq={} new_publication_seq={:?} buffer={}",
+            old,
+            idfb_seq,
+            b
+        );
     }
     if let Some(seq) = idfb_seq {
-        logi!("display: IDFB queued publication_seq={} buffer={} fb={} ready_now={}", seq, b, drm.bufs[b].fb, ready_now);
+        logi!(
+            "display: IDFB queued publication_seq={} buffer={} fb={} ready_now={}",
+            seq,
+            b,
+            drm.bufs[b].fb,
+            ready_now
+        );
     }
     if !ready_now {
         drm.flipped_later += 1;
@@ -4911,7 +4963,13 @@ fn drm_sync_frame(d: &Display, m: &Mutex<Drm>, damage: Rect, write: &mut dyn FnM
     drm_sync_frame_idfb(d, m, damage, None, write)
 }
 
-fn drm_sync_frame_idfb(d: &Display, m: &Mutex<Drm>, damage: Rect, idfb_seq: Option<u32>, write: &mut dyn FnMut(&Frame, Rect) -> bool) -> bool {
+fn drm_sync_frame_idfb(
+    d: &Display,
+    m: &Mutex<Drm>,
+    damage: Rect,
+    idfb_seq: Option<u32>,
+    write: &mut dyn FnMut(&Frame, Rect) -> bool,
+) -> bool {
     let writer = d.drm_write.lock().unwrap_or_else(|e| e.into_inner());
     let superseded = d.drm_job.lock().unwrap_or_else(|e| e.into_inner()).supersede();
     let mut damage = DamageSet::from_rect(damage);
@@ -5034,7 +5092,11 @@ fn drm_take_commit(drm: &mut Drm) -> Option<PendingCommit> {
             connector: drm.connector,
             mode: drm.mode,
             atomic: drm.atomic,
-            flip_seq: if matches!(drm.present, Present::Atomic | Present::Flip) { drm.chain.next_flip_seq() } else { 0 },
+            flip_seq: if matches!(drm.present, Present::Atomic | Present::Flip) {
+                drm.chain.next_flip_seq()
+            } else {
+                0
+            },
             idfb_seq,
         }
     })
@@ -5791,7 +5853,11 @@ pub fn scanout_write_idfb(damage: Rect, idfb_seq: u32, write: &mut dyn FnMut(&Fr
     scanout_write_idfb_inner(damage, Some(idfb_seq), write)
 }
 
-fn scanout_write_idfb_inner(damage: Rect, idfb_seq: Option<u32>, write: &mut dyn FnMut(&Frame, Rect) -> bool) -> Option<bool> {
+fn scanout_write_idfb_inner(
+    damage: Rect,
+    idfb_seq: Option<u32>,
+    write: &mut dyn FnMut(&Frame, Rect) -> bool,
+) -> Option<bool> {
     let d = DISPLAY.get()?;
     let m = d.drm.as_ref()?;
     let drm = lock_drm(m);
