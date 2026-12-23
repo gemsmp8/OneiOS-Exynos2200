@@ -177,6 +177,16 @@ const kKeyMagic: u32 = 0x594b4449; // 'IDKY'
 const kWheelMagic: u32 = 0x52434449; // 'IDCR'
 const kTimeMagic: u32 = 0x4d544449; // 'IDTM'
 const kNoPicturesMagic: u32 = 0x504e4449; // 'IDNP'
+static g_idfb_publication_seq: AtomicU32 = AtomicU32::new(0);
+
+fn next_idfb_publication_seq(counter: &AtomicU32) -> u32 {
+    loop {
+        let seq = counter.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        if seq != 0 {
+            return seq;
+        }
+    }
+}
 const kColorMatrixMagic: u32 = 0x58434449; // 'IDCX': then 9 floats, row-major, linear light
 const kColorOptInMagic: u32 = 0x4f434449; // 'IDCO'
 const kSensorRateMagic: u32 = 0x52534449; // 'IDSR'
@@ -463,7 +473,7 @@ fn f16_to_f32(bits: u16) -> f32 {
 }
 
 /// Reads the picture into `out` as RGBA. Returns a hash of it, or 0 if there is none.
-fn scan(out: &mut Vec<u8>, width: &mut u32, height: &mut u32) -> u64 {
+fn scan(out: &mut Vec<u8>, width: &mut u32, height: &mut u32, source_stride: &mut Option<u32>) -> u64 {
     let lock_ptr = g_scanout_lock.load(Ordering::SeqCst);
     let unlock_ptr = g_scanout_unlock.load(Ordering::SeqCst);
     if lock_ptr.is_null() || unlock_ptr.is_null() {
@@ -560,6 +570,7 @@ fn scan(out: &mut Vec<u8>, width: &mut u32, height: &mut u32) -> u64 {
     unlock();
     *width = p.width;
     *height = p.height;
+    *source_stride = u32::try_from(p.bytes_per_row).ok();
     let hash = h0
         ^ h1.wrapping_mul(0x9e3779b97f4a7c15)
         ^ h2.wrapping_mul(0xbf58476d1ce4e5b9)
@@ -677,15 +688,32 @@ extern "C" fn serve_client(arg: *mut c_void) -> *mut c_void {
             scanned_at = now_ms();
             let mut w = 0u32;
             let mut h = 0u32;
-            let hash = scan(&mut out, &mut w, &mut h);
+            let mut source_stride = None;
+            let hash = scan(&mut out, &mut w, &mut h, &mut source_stride);
             if hash == 0 || hash == sent_hash {
                 continue; // nothing to show, or the same picture again
             }
             sent_hash = hash;
+            let publication_seq = next_idfb_publication_seq(&g_idfb_publication_seq);
             hdr[0] = kFrameMagic;
             hdr[1] = w;
             hdr[2] = h;
-            hdr[3] = seen;
+            hdr[3] = publication_seq;
+            // Diagnostic metadata only. The wire payload remains packed RGBA and no pixel bytes are logged.
+            if seen % 120 == 1 {
+                let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+                let mut black = 0usize;
+                let mut nonzero = 0usize;
+                for px in out.chunks_exact(4) {
+                    if px[0] == 0 && px[1] == 0 && px[2] == 0 {
+                        black += 1;
+                    }
+                    if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                        nonzero += 1;
+                    }
+                }
+                eprintln!("IDFB diagnostic publication_seq={} changes={} {}x{} expected={} payload={} source_stride={:?} rgba_stride={} black={} nonzero={} all_rgb_black={}", publication_seq, seen, w, h, expected, out.len(), source_stride, (w as usize).saturating_mul(4), black, nonzero, black == out.len() / 4);
+            }
             if !write_all(fd, hdr.as_ptr().cast(), size_of_val(&hdr)) || !write_all(fd, out.as_ptr(), out.len()) {
                 break;
             }
@@ -2073,6 +2101,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn idfb_publication_ids_are_unique_and_nonzero() {
+        let counter = AtomicU32::new(0);
+        let ids = [
+            next_idfb_publication_seq(&counter),
+            next_idfb_publication_seq(&counter),
+            next_idfb_publication_seq(&counter),
+        ];
+        assert_eq!(ids, [1, 2, 3]);
+        let wrapped = AtomicU32::new(u32::MAX - 1);
+        assert_eq!(next_idfb_publication_seq(&wrapped), u32::MAX);
+        assert_eq!(next_idfb_publication_seq(&wrapped), 1);
+    }
+
+    #[test]
     fn a_compass_sample_and_a_rate_from_another_process() {
         use std::io::Write;
         use std::os::fd::IntoRawFd;
@@ -2356,9 +2398,11 @@ mod tests {
         set_scanout(lock_bgra, unlock_noop);
         let mut out = Vec::new();
         let (mut w, mut h) = (0, 0);
-        let h_bgra = scan(&mut out, &mut w, &mut h);
+        let mut stride = None;
+        let h_bgra = scan(&mut out, &mut w, &mut h, &mut stride);
         assert_ne!(h_bgra, 0);
         assert_eq!((w, h), (2, 1));
+        assert_eq!(stride, Some(8));
         assert_eq!(out, vec![0x30, 0x20, 0x10, 0xff, 0xcc, 0xbb, 0xaa, 0xff]);
 
         // RGBA16F: (1.0, 0.5, -0.5, 0.0) -> (255, 128, 0, 255)
@@ -2368,9 +2412,10 @@ mod tests {
             true
         }
         set_scanout(lock_f16, unlock_noop);
-        let h_f16 = scan(&mut out, &mut w, &mut h);
+        let h_f16 = scan(&mut out, &mut w, &mut h, &mut stride);
         assert_ne!(h_f16, 0);
         assert_eq!((w, h), (1, 1));
+        assert_eq!(stride, Some(8));
         assert_eq!(out, vec![255, 128, 0, 255]);
     }
 
