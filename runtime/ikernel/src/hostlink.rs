@@ -473,12 +473,7 @@ fn f16_to_f32(bits: u16) -> f32 {
 }
 
 /// Reads the picture into `out` as RGBA. Returns a hash of it, or 0 if there is none.
-fn scan(
-    out: &mut Vec<u8>,
-    width: &mut u32,
-    height: &mut u32,
-    source_stride: &mut Option<u32>,
-) -> u64 {
+fn scan(out: &mut Vec<u8>, width: &mut u32, height: &mut u32, source_stride: &mut Option<u32>) -> u64 {
     let lock_ptr = g_scanout_lock.load(Ordering::SeqCst);
     let unlock_ptr = g_scanout_unlock.load(Ordering::SeqCst);
     if lock_ptr.is_null() || unlock_ptr.is_null() {
@@ -710,8 +705,12 @@ extern "C" fn serve_client(arg: *mut c_void) -> *mut c_void {
                 let mut black = 0usize;
                 let mut nonzero = 0usize;
                 for px in out.chunks_exact(4) {
-                    if px[0] == 0 && px[1] == 0 && px[2] == 0 { black += 1; }
-                    if px[0] != 0 || px[1] != 0 || px[2] != 0 { nonzero += 1; }
+                    if px[0] == 0 && px[1] == 0 && px[2] == 0 {
+                        black += 1;
+                    }
+                    if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                        nonzero += 1;
+                    }
                 }
                 eprintln!("IDFB diagnostic publication_seq={} changes={} {}x{} expected={} payload={} source_stride={:?} rgba_stride={} black={} nonzero={} all_rgb_black={}", publication_seq, seen, w, h, expected, out.len(), source_stride, (w as usize).saturating_mul(4), black, nonzero, black == out.len() / 4);
             }
@@ -2399,10 +2398,11 @@ mod tests {
         set_scanout(lock_bgra, unlock_noop);
         let mut out = Vec::new();
         let (mut w, mut h) = (0, 0);
-        let mut stride = 0;
+        let mut stride = None;
         let h_bgra = scan(&mut out, &mut w, &mut h, &mut stride);
         assert_ne!(h_bgra, 0);
         assert_eq!((w, h), (2, 1));
+        assert_eq!(stride, Some(8));
         assert_eq!(out, vec![0x30, 0x20, 0x10, 0xff, 0xcc, 0xbb, 0xaa, 0xff]);
 
         // RGBA16F: (1.0, 0.5, -0.5, 0.0) -> (255, 128, 0, 255)
@@ -2415,6 +2415,7 @@ mod tests {
         let h_f16 = scan(&mut out, &mut w, &mut h, &mut stride);
         assert_ne!(h_f16, 0);
         assert_eq!((w, h), (1, 1));
+        assert_eq!(stride, Some(8));
         assert_eq!(out, vec![255, 128, 0, 255]);
     }
 
