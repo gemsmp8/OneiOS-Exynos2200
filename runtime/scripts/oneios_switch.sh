@@ -833,7 +833,7 @@ display_back_pick() {
     [ -z "$v" ] || { DISPLAY_BACK=$v DISPLAY_EXPLICIT=1; }
 }
 composer_svc_find() {
-    for c in vendor.qti.hardware.display.composer vendor.hwcomposer-3; do
+    for c in vendor.hwcomposer-2-4 vendor.qti.hardware.display.composer vendor.hwcomposer-3; do
         [ -n "$(getprop init.svc.$c)" ] && { echo "$c"; return 0; }
     done
     getprop | sed -n 's/^\[init\.svc\.\([^]]*\)\]: \[running\]$/\1/p' | grep -m1 -E 'hwcomposer|display\.composer|graphics\.composer'
