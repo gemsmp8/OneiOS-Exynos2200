@@ -369,6 +369,7 @@ impl Chain {
 
     /// The buffer to write the frame into and the regions to copy into it (then counted as written); None: every
     /// buffer is on the panel, being submitted, or in flight, so the flip thread's next completion frees one.
+    #[cfg(test)]
     fn begin(&mut self) -> Option<(usize, DamageSet)> {
         self.begin_tagged().map(|(b, damage, _)| (b, damage))
     }
@@ -398,6 +399,7 @@ impl Chain {
     /// Marks buffer `b` as `ready` for `drm_events_main` to submit (mailbox: replaces any older unsubmitted `ready`
     /// buffer). Returns `true` when `drm_events_main` can start submitting it immediately, `false` when it must wait
     /// for an in-flight commit or EBUSY backoff (counted as `flipped_later`).
+    #[cfg(test)]
     fn queue_ready(&mut self, b: usize) -> bool {
         self.queue_ready_tagged(b, None).0
     }
@@ -4959,10 +4961,6 @@ fn drm_frame_locked(
 /// supersedes any older untaken async `DrmJob` (preserving its damage rect and retiring its fence after the newer
 /// frame is shown), and writes the newer frame. Prevents an older queued BGRA frame from flashing over a newer sync
 /// frame (e.g. Camera / HDR / 2D transition).
-fn drm_sync_frame(d: &Display, m: &Mutex<Drm>, damage: Rect, write: &mut dyn FnMut(&Frame, Rect) -> bool) -> bool {
-    drm_sync_frame_idfb(d, m, damage, None, write)
-}
-
 fn drm_sync_frame_idfb(
     d: &Display,
     m: &Mutex<Drm>,

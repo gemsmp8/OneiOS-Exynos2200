@@ -512,7 +512,7 @@ struct PixelCounts {
 fn pixel_counts(rgba: &[u8]) -> PixelCounts {
     let mut black = 0;
     let mut nonzero = 0;
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         if px[0] == 0 && px[1] == 0 && px[2] == 0 {
             black += 1;
         }
