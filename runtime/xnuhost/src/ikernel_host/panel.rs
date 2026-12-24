@@ -51,22 +51,23 @@ pub unsafe fn convert_rows(
     (dw, dh): (usize, usize),
     rect: (usize, usize, usize, usize),
     rows: std::ops::Range<usize>,
-) {
+) -> bool {
     let (rx, ry, rw, rh) = rect;
     let x1 = (rx + rw).min(sw).min(dw);
     let y1 = (ry + rh).min(sh).min(dh);
-    if rx >= x1 {
-        return;
-    }
+    if rx >= x1 { return false; }
+    let mut lit = false;
     for y in rows.start.max(ry)..rows.end.min(y1) {
         let s = &src[(y * sw + rx) * 4..(y * sw + x1) * 4];
         // SAFETY: row y < dh of the destination, columns rx..x1 < dw (the caller's contract).
         let d = unsafe { std::slice::from_raw_parts_mut(dst.add(y * dst_stride + rx * 4), (x1 - rx) * 4) };
         for (o, i) in d.as_chunks_mut::<4>().0.iter_mut().zip(s.as_chunks::<4>().0) {
+            lit |= i[0] != 0 || i[1] != 0 || i[2] != 0;
             let px = rgba_to_bgrx(u32::from_le_bytes(*i));
             o.copy_from_slice(&px.to_le_bytes());
         }
     }
+    lit
 }
 
 /// Converts the rows `rows` of `src` (RGBA, `sw` x `sh`, packed) into `dst` (B,G,R,X rows of `dst_stride` bytes, at
@@ -85,22 +86,23 @@ pub unsafe fn convert_rows_color(
     rect: (usize, usize, usize, usize),
     rows: std::ops::Range<usize>,
     matrix: &[f32; 9],
-) {
+) -> bool {
     let (rx, ry, rw, rh) = rect;
     let x1 = (rx + rw).min(sw).min(dw);
     let y1 = (ry + rh).min(sh).min(dh);
-    if rx >= x1 {
-        return;
-    }
+    if rx >= x1 { return false; }
+    let mut lit = false;
     let luts = ColorLuts::global();
     for y in rows.start.max(ry)..rows.end.min(y1) {
         let s = &src[(y * sw + rx) * 4..(y * sw + x1) * 4];
         // SAFETY: row y < dh of the destination, columns rx..x1 < dw (the caller's contract).
         let d = unsafe { std::slice::from_raw_parts_mut(dst.add(y * dst_stride + rx * 4), (x1 - rx) * 4) };
         for (o, i) in d.as_chunks_mut::<4>().0.iter_mut().zip(s.as_chunks::<4>().0) {
+            lit |= i[0] != 0 || i[1] != 0 || i[2] != 0;
             *o = color_transform::transform_rgba_to_bgrx(*i, matrix, luts);
         }
     }
+    lit
 }
 
 /// The rows a frame's conversion splits into: the destination rows it touches.
@@ -436,6 +438,7 @@ impl Panel {
         let strips = &self.strips;
         // Avoid double-tinting when hardware CRTC CTM is already applying the colour matrix.
         let color = if display::color_matrix_supported() { None } else { self.color_matrix() };
+        let lit = std::sync::atomic::AtomicBool::new(false);
         let mut write = |view: &display::Frame, rect: (u32, u32, u32, u32)| -> bool {
             if view.format != pixels::BGRX8 {
                 logi!("ikernel: IDFB drop publication_seq={} reason=unsupported_format", seq);
@@ -447,7 +450,7 @@ impl Panel {
                 // SAFETY: `view` is the panel buffer of `dh` rows of `stride` bytes, held by scanout_write for this
                 // call; each strip writes its own rows.
                 unsafe {
-                    if let Some(m) = &color {
+                    let has_content = if let Some(m) = &color {
                         convert_rows_color(
                             src,
                             sw,
@@ -461,7 +464,8 @@ impl Panel {
                         )
                     } else {
                         convert_rows(src, sw, sh, dst as *mut u8, stride, (dw as usize, dh as usize), rect, rows)
-                    }
+                    };
+                    if has_content { lit.store(true, std::sync::atomic::Ordering::Relaxed); }
                 }
             });
             if seq % 120 == 1 && color.is_none() {
@@ -482,7 +486,7 @@ impl Panel {
             }
             true
         };
-        match display::scanout_write_idfb(full, seq, &mut write) {
+        match display::scanout_write_idfb(full, seq, &lit, &mut write) {
             Some(ok) => {
                 if !ok {
                     logi!("ikernel: IDFB drop publication_seq={} reason=display_write_failed", seq);
@@ -494,7 +498,7 @@ impl Panel {
                 if !write(&frame, full) {
                     return false;
                 }
-                display::flush_idfb(0, 0, frame.width, frame.height, seq);
+                display::flush_idfb(0, 0, frame.width, frame.height, seq, lit.load(std::sync::atomic::Ordering::Relaxed));
                 true
             }
         }
