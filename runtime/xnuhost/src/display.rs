@@ -4882,6 +4882,7 @@ fn copy_damage(f: &Frame, damage: DamageSet, split: bool, mut write: impl FnMut(
 /// Only the async BGRX path and DIRTYFB split the copy; synchronous writers keep a single bounding rectangle.
 /// Never issues `ATOMIC` / `PAGE_FLIP` / `SETCRTC` ioctls on `xh-drm-copy` and never holds `Mutex<Drm>` across a copy or
 /// commit, so `xh-drm-copy` returns as soon as the 4-strip copy finishes (~2 ms). Caller holds `d.drm_write`.
+#[allow(clippy::too_many_arguments)]
 fn drm_frame_locked(
     d: &Display,
     m: &Mutex<Drm>,
@@ -5275,7 +5276,7 @@ fn drm_events_main() {
                     while let Some(inf) = drm.chain.retire_up_to_seq(seq, &signalled_seqs) {
                         if signalled_seqs.contains(&inf.seq) {
                             if let Some(idfb) = inf.idfb_seq {
-                                logi!("display: IDFB complete publication_seq={} kms_seq={} fb={} method=sync_file timestamp_ns={} guest_panel_on={} guest_panel_aod={}", idfb, inf.seq, drm.bufs[inf.buf].fb, xh_core::time::monotonic_ns(), IDFB_GUEST_PANEL_ON.load(Ordering::Acquire), IDFB_GUEST_PANEL_AOD.load(Ordering::Acquire));
+                                logi!("display: IDFB complete publication_seq={} kms_seq={} fb={} method=sync_file lit={:?} timestamp_ns={} guest_panel_on={} guest_panel_aod={}", idfb, inf.seq, drm.bufs[inf.buf].fb, inf.idfb_lit, xh_core::time::monotonic_ns(), IDFB_GUEST_PANEL_ON.load(Ordering::Acquire), IDFB_GUEST_PANEL_AOD.load(Ordering::Acquire));
                             }
                             drm_record_retire(&mut drm, inf.since_us, now);
                         }
@@ -5303,7 +5304,7 @@ fn drm_events_main() {
                         if seq == oldest {
                             if let Some(inf) = drm.chain.retire_oldest_confirmed() {
                                 if let Some(idfb) = inf.idfb_seq {
-                                    logi!("display: IDFB complete publication_seq={} kms_seq={} fb={} method=page_flip timestamp_ns={} guest_panel_on={} guest_panel_aod={}", idfb, inf.seq, drm.bufs[inf.buf].fb, xh_core::time::monotonic_ns(), IDFB_GUEST_PANEL_ON.load(Ordering::Acquire), IDFB_GUEST_PANEL_AOD.load(Ordering::Acquire));
+                                    logi!("display: IDFB complete publication_seq={} kms_seq={} fb={} method=page_flip lit={:?} timestamp_ns={} guest_panel_on={} guest_panel_aod={}", idfb, inf.seq, drm.bufs[inf.buf].fb, inf.idfb_lit, xh_core::time::monotonic_ns(), IDFB_GUEST_PANEL_ON.load(Ordering::Acquire), IDFB_GUEST_PANEL_AOD.load(Ordering::Acquire));
                                 }
                                 drm_record_retire(&mut drm, inf.since_us, now);
                             }

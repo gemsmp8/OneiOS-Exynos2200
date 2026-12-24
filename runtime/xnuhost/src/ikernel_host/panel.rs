@@ -679,7 +679,7 @@ mod tests {
         let dst = many.as_mut_ptr() as usize;
         pool.run(rows_of(sh, dh), &|rows| {
             // SAFETY: as above, disjoint rows per strip.
-            unsafe { convert_rows(&src, sw, sh, dst as *mut u8, stride, (dw, dh), rect, rows) }
+            unsafe { convert_rows(&src, sw, sh, dst as *mut u8, stride, (dw, dh), rect, rows); }
         });
         assert_eq!(one, many);
         // pixel (3, 2): from src (3, 2), swizzled
@@ -832,7 +832,7 @@ mod tests {
         let dst = many.as_mut_ptr() as usize;
         pool.run(rows_of(sh, dh), &|rows| {
             // SAFETY: disjoint rows per strip.
-            unsafe { convert_rows_color(&src, sw, sh, dst as *mut u8, stride, (dw, dh), rect, rows, &warm) }
+            unsafe { convert_rows_color(&src, sw, sh, dst as *mut u8, stride, (dw, dh), rect, rows, &warm); }
         });
         assert_eq!(one, many);
         // Check white pixel [255,255,255,255] -> warm BGRX (blue reduced, red 255).
