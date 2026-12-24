@@ -55,7 +55,9 @@ pub unsafe fn convert_rows(
     let (rx, ry, rw, rh) = rect;
     let x1 = (rx + rw).min(sw).min(dw);
     let y1 = (ry + rh).min(sh).min(dh);
-    if rx >= x1 { return false; }
+    if rx >= x1 {
+        return false;
+    }
     let mut lit = false;
     for y in rows.start.max(ry)..rows.end.min(y1) {
         let s = &src[(y * sw + rx) * 4..(y * sw + x1) * 4];
@@ -90,7 +92,9 @@ pub unsafe fn convert_rows_color(
     let (rx, ry, rw, rh) = rect;
     let x1 = (rx + rw).min(sw).min(dw);
     let y1 = (ry + rh).min(sh).min(dh);
-    if rx >= x1 { return false; }
+    if rx >= x1 {
+        return false;
+    }
     let mut lit = false;
     let luts = ColorLuts::global();
     for y in rows.start.max(ry)..rows.end.min(y1) {
@@ -465,7 +469,9 @@ impl Panel {
                     } else {
                         convert_rows(src, sw, sh, dst as *mut u8, stride, (dw as usize, dh as usize), rect, rows)
                     };
-                    if has_content { lit.store(true, std::sync::atomic::Ordering::Relaxed); }
+                    if has_content {
+                        lit.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                 }
             });
             if seq % 120 == 1 && color.is_none() {
@@ -498,7 +504,14 @@ impl Panel {
                 if !write(&frame, full) {
                     return false;
                 }
-                display::flush_idfb(0, 0, frame.width, frame.height, seq, lit.load(std::sync::atomic::Ordering::Relaxed));
+                display::flush_idfb(
+                    0,
+                    0,
+                    frame.width,
+                    frame.height,
+                    seq,
+                    lit.load(std::sync::atomic::Ordering::Relaxed),
+                );
                 true
             }
         }

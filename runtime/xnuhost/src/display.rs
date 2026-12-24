@@ -480,8 +480,6 @@ impl Chain {
             self.replaced += 1;
             self.idfb_seq[b] = None;
             self.idfb_lit[b] = None;
-            self.idfb_seq[b] = None;
-            self.idfb_lit[b] = None;
             BusyDisposition::Discarded
         } else {
             self.ready = Some(b);
@@ -543,8 +541,15 @@ impl Chain {
     /// A commit to `b` was queued with sequence `seq` and optional sync_file `fence`.
     fn flipped_commit(&mut self, b: usize, seq: u64, now_us: i64, fence: Option<Arc<OwnedFd>>) {
         debug_assert!(self.inflight_len < MAX_INFLIGHT);
-        self.inflight[self.inflight_len] =
-            Some(InFlight { buf: b, seq, idfb_seq: self.idfb_seq[b], idfb_lit: self.idfb_lit[b], since_us: now_us, late_reported: false, fence });
+        self.inflight[self.inflight_len] = Some(InFlight {
+            buf: b,
+            seq,
+            idfb_seq: self.idfb_seq[b],
+            idfb_lit: self.idfb_lit[b],
+            since_us: now_us,
+            late_reported: false,
+            fence,
+        });
         self.inflight_len += 1;
         self.pending_busy = false;
         self.busy_since_us = 0;
@@ -4583,7 +4588,13 @@ enum CommitResult {
 }
 
 fn accepted_idfb(result: &CommitResult, seq: Option<u32>, lit: Option<bool>) -> Option<(u32, bool)> {
-    if matches!(result, CommitResult::AtomicFenceOk(_) | CommitResult::AtomicMissingFence | CommitResult::FlipOk | CommitResult::SetCrtcOk) {
+    if matches!(
+        result,
+        CommitResult::AtomicFenceOk(_)
+            | CommitResult::AtomicMissingFence
+            | CommitResult::FlipOk
+            | CommitResult::SetCrtcOk
+    ) {
         seq.zip(lit)
     } else {
         None
@@ -4685,7 +4696,14 @@ fn drm_commit_unlocked(raw: RawFd, c: PendingCommit) -> CommitResult {
 
 /// Applies the result of an unlocked KMS commit back into `Drm` under `Mutex<Drm>`, stepping down once on permanent
 /// errors (`Atomic -> Flip -> SetCrtc -> Dirty`).
-fn drm_apply_commit(d: &Display, drm: &mut Drm, c: PendingCommit, result: CommitResult, t0: i64, t1: i64) -> Option<(u32, bool)> {
+fn drm_apply_commit(
+    d: &Display,
+    drm: &mut Drm,
+    c: PendingCommit,
+    result: CommitResult,
+    t0: i64,
+    t1: i64,
+) -> Option<(u32, bool)> {
     let dt_us = (t1 - t0).max(0) as u64;
     drm.commit_hist.add(dt_us.saturating_mul(1000));
     if drm.closed {
@@ -4956,11 +4974,8 @@ fn drm_frame_locked(
     if drm.closed {
         return false;
     }
-    let (ready_now, replaced_seq) = drm.chain.queue_ready_tagged(
-        b,
-        idfb_seq,
-        idfb_lit.map(|lit| lit.load(Ordering::Relaxed)),
-    );
+    let (ready_now, replaced_seq) =
+        drm.chain.queue_ready_tagged(b, idfb_seq, idfb_lit.map(|lit| lit.load(Ordering::Relaxed)));
     if let Some(old) = replaced_seq {
         logi!(
             "display: IDFB frame replaced old_publication_seq={} new_publication_seq={:?} buffer={}",
@@ -5894,7 +5909,12 @@ pub fn scanout_write(damage: Rect, write: &mut dyn FnMut(&Frame, Rect) -> bool) 
 }
 
 /// IDFB-specific entry point: carries the guest sequence as side metadata through the existing dumb-buffer KMS chain.
-pub fn scanout_write_idfb(damage: Rect, idfb_seq: u32, idfb_lit: &std::sync::atomic::AtomicBool, write: &mut dyn FnMut(&Frame, Rect) -> bool) -> Option<bool> {
+pub fn scanout_write_idfb(
+    damage: Rect,
+    idfb_seq: u32,
+    idfb_lit: &std::sync::atomic::AtomicBool,
+    write: &mut dyn FnMut(&Frame, Rect) -> bool,
+) -> Option<bool> {
     scanout_write_idfb_inner(damage, Some(idfb_seq), Some(idfb_lit), write)
 }
 
