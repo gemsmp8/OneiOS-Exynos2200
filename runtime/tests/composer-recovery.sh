@@ -1,7 +1,7 @@
 #!/bin/sh
 # Exercise recovery helpers without Android or service changes.
 set -eu
-script=${1:-runtime/scripts/oneios_return.sh}
+script=${1:-"$(dirname "$0")/../scripts/oneios_return.sh"}
 helpers=$(sed -n '/^# BEGIN composer recovery helpers$/,/^# END composer recovery helpers$/p' "$script")
 [ -n "$helpers" ]
 eval "$helpers"
