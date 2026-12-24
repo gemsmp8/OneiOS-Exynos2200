@@ -257,6 +257,7 @@ struct InFlight {
     buf: usize,
     seq: u64,
     idfb_seq: Option<u32>,
+    idfb_lit: Option<bool>,
     since_us: i64,
     late_reported: bool,
     /// Optional `sync_file` fence (`RETIRE_FENCE` / `OUT_FENCE_PTR`), wrapped in `Arc<OwnedFd>` so `drm_events_main`
@@ -300,6 +301,7 @@ struct Chain {
     ready: Option<usize>,
     /// IDFB source sequence for each xnuhost dumb-buffer slot. Diagnostic metadata only.
     idfb_seq: [Option<u32>; DRM_BUFFERS],
+    idfb_lit: [Option<bool>; DRM_BUFFERS],
     /// Per buffer: the rectangles that must be copied into it before it can show a frame (the damage since it was
     /// last written; see damage.rs).
     stale: [DamageSet; DRM_BUFFERS],
@@ -331,6 +333,7 @@ impl Chain {
             flip_seq: 0,
             ready: None,
             idfb_seq: [None; DRM_BUFFERS],
+            idfb_lit: [None; DRM_BUFFERS],
             stale: std::array::from_fn(|_| DamageSet::full(w, h)),
             replaced: 0,
             queued: 0,
@@ -382,9 +385,12 @@ impl Chain {
         let replaced_seq = if self.ready == Some(b) {
             self.ready = None;
             self.replaced += 1;
-            self.idfb_seq[b].take()
+            let old = self.idfb_seq[b].take();
+            self.idfb_lit[b] = None;
+            old
         } else {
             self.idfb_seq[b] = None;
+            self.idfb_lit[b] = None;
             None
         };
         let r = std::mem::take(&mut self.stale[b]);
@@ -401,22 +407,27 @@ impl Chain {
     /// for an in-flight commit or EBUSY backoff (counted as `flipped_later`).
     #[cfg(test)]
     fn queue_ready(&mut self, b: usize) -> bool {
-        self.queue_ready_tagged(b, None).0
+        self.queue_ready_tagged(b, None, None).0
     }
 
-    fn queue_ready_tagged(&mut self, b: usize, idfb_seq: Option<u32>) -> (bool, Option<u32>) {
+    fn queue_ready_tagged(&mut self, b: usize, idfb_seq: Option<u32>, idfb_lit: Option<bool>) -> (bool, Option<u32>) {
         let replaced_seq = self.ready.and_then(|r| self.idfb_seq[r]);
         if self.ready.is_some_and(|r| r != b) {
             self.replaced += 1;
+            if let Some(old) = self.ready.take() {
+                self.idfb_seq[old] = None;
+                self.idfb_lit[old] = None;
+            }
         }
         self.idfb_seq[b] = idfb_seq;
+        self.idfb_lit[b] = idfb_lit;
         self.ready = Some(b);
         self.queued += 1;
         (self.can_submit(), replaced_seq)
     }
 
-    fn tagged_framebuffer(&self, b: usize, fb: u32) -> (u32, Option<u32>) {
-        (fb, self.idfb_seq[b])
+    fn tagged_framebuffer(&self, b: usize, fb: u32) -> (u32, Option<u32>, Option<bool>) {
+        (fb, self.idfb_seq[b], self.idfb_lit[b])
     }
 
     /// Whether `drm_events_main` has a `ready` buffer and an available commit slot right now.
@@ -468,6 +479,7 @@ impl Chain {
         if self.ready.is_some() {
             self.replaced += 1;
             self.idfb_seq[b] = None;
+            self.idfb_lit[b] = None;
             BusyDisposition::Discarded
         } else {
             self.ready = Some(b);
@@ -482,6 +494,8 @@ impl Chain {
         self.submitting = None;
         if self.ready.is_some() {
             self.replaced += 1;
+            self.idfb_seq[b] = None;
+            self.idfb_lit[b] = None;
         } else {
             self.ready = Some(b);
         }
@@ -527,8 +541,15 @@ impl Chain {
     /// A commit to `b` was queued with sequence `seq` and optional sync_file `fence`.
     fn flipped_commit(&mut self, b: usize, seq: u64, now_us: i64, fence: Option<Arc<OwnedFd>>) {
         debug_assert!(self.inflight_len < MAX_INFLIGHT);
-        self.inflight[self.inflight_len] =
-            Some(InFlight { buf: b, seq, idfb_seq: self.idfb_seq[b], since_us: now_us, late_reported: false, fence });
+        self.inflight[self.inflight_len] = Some(InFlight {
+            buf: b,
+            seq,
+            idfb_seq: self.idfb_seq[b],
+            idfb_lit: self.idfb_lit[b],
+            since_us: now_us,
+            late_reported: false,
+            fence,
+        });
         self.inflight_len += 1;
         self.pending_busy = false;
         self.busy_since_us = 0;
@@ -4554,6 +4575,7 @@ struct PendingCommit {
     atomic: Option<kms::AtomicTarget>,
     flip_seq: u64,
     idfb_seq: Option<u32>,
+    idfb_lit: Option<bool>,
 }
 
 enum CommitResult {
@@ -4563,6 +4585,20 @@ enum CommitResult {
     SetCrtcOk,
     Busy,
     Failed(std::io::Error),
+}
+
+fn accepted_idfb(result: &CommitResult, seq: Option<u32>, lit: Option<bool>) -> Option<(u32, bool)> {
+    if matches!(
+        result,
+        CommitResult::AtomicFenceOk(_)
+            | CommitResult::AtomicMissingFence
+            | CommitResult::FlipOk
+            | CommitResult::SetCrtcOk
+    ) {
+        seq.zip(lit)
+    } else {
+        None
+    }
 }
 
 /// Runs one KMS commit ioctl (`DRM_IOCTL_MODE_ATOMIC`, `PAGE_FLIP`, or `SETCRTC`) **without holding `Mutex<Drm>`**
@@ -4660,12 +4696,19 @@ fn drm_commit_unlocked(raw: RawFd, c: PendingCommit) -> CommitResult {
 
 /// Applies the result of an unlocked KMS commit back into `Drm` under `Mutex<Drm>`, stepping down once on permanent
 /// errors (`Atomic -> Flip -> SetCrtc -> Dirty`).
-fn drm_apply_commit(d: &Display, drm: &mut Drm, c: PendingCommit, result: CommitResult, t0: i64, t1: i64) {
+fn drm_apply_commit(
+    d: &Display,
+    drm: &mut Drm,
+    c: PendingCommit,
+    result: CommitResult,
+    t0: i64,
+    t1: i64,
+) -> Option<(u32, bool)> {
     let dt_us = (t1 - t0).max(0) as u64;
     drm.commit_hist.add(dt_us.saturating_mul(1000));
     if drm.closed {
         drm.chain.submitting = None;
-        return;
+        return None;
     }
     if let Some(idfb) = c.idfb_seq {
         match &result {
@@ -4695,6 +4738,7 @@ fn drm_apply_commit(d: &Display, drm: &mut Drm, c: PendingCommit, result: Commit
             ),
         }
     }
+    let accepted = accepted_idfb(&result, c.idfb_seq, c.idfb_lit);
     match result {
         CommitResult::AtomicFenceOk(fence) => {
             drm.chain.finish_submit_ok(c.buf, c.flip_seq, t0, Some(fence));
@@ -4751,6 +4795,7 @@ fn drm_apply_commit(d: &Display, drm: &mut Drm, c: PendingCommit, result: Commit
             }
         },
     }
+    accepted
 }
 
 /// Freeze writers before requesting the normal return path: neither a missing
@@ -4837,6 +4882,7 @@ fn copy_damage(f: &Frame, damage: DamageSet, split: bool, mut write: impl FnMut(
 /// Only the async BGRX path and DIRTYFB split the copy; synchronous writers keep a single bounding rectangle.
 /// Never issues `ATOMIC` / `PAGE_FLIP` / `SETCRTC` ioctls on `xh-drm-copy` and never holds `Mutex<Drm>` across a copy or
 /// commit, so `xh-drm-copy` returns as soon as the 4-strip copy finishes (~2 ms). Caller holds `d.drm_write`.
+#[allow(clippy::too_many_arguments)]
 fn drm_frame_locked(
     d: &Display,
     m: &Mutex<Drm>,
@@ -4844,6 +4890,7 @@ fn drm_frame_locked(
     damage: DamageSet,
     split_damage: bool,
     idfb_seq: Option<u32>,
+    idfb_lit: Option<&std::sync::atomic::AtomicBool>,
     write: &mut dyn FnMut(&Frame, Rect, Option<BlitTarget>) -> bool,
 ) -> bool {
     let mut drm = lock_drm(m);
@@ -4928,7 +4975,8 @@ fn drm_frame_locked(
     if drm.closed {
         return false;
     }
-    let (ready_now, replaced_seq) = drm.chain.queue_ready_tagged(b, idfb_seq);
+    let (ready_now, replaced_seq) =
+        drm.chain.queue_ready_tagged(b, idfb_seq, idfb_lit.map(|lit| lit.load(Ordering::Relaxed)));
     if let Some(old) = replaced_seq {
         logi!(
             "display: IDFB frame replaced old_publication_seq={} new_publication_seq={:?} buffer={}",
@@ -4966,6 +5014,7 @@ fn drm_sync_frame_idfb(
     m: &Mutex<Drm>,
     damage: Rect,
     idfb_seq: Option<u32>,
+    idfb_lit: Option<&std::sync::atomic::AtomicBool>,
     write: &mut dyn FnMut(&Frame, Rect) -> bool,
 ) -> bool {
     let writer = d.drm_write.lock().unwrap_or_else(|e| e.into_inner());
@@ -4974,7 +5023,7 @@ fn drm_sync_frame_idfb(
     if let Some(old) = superseded.as_ref() {
         damage.add_all(old.damage.rects());
     }
-    let ok = drm_frame_locked(d, m, &writer, damage, false, idfb_seq, &mut |view, rect, _| write(view, rect));
+    let ok = drm_frame_locked(d, m, &writer, damage, false, idfb_seq, idfb_lit, &mut |view, rect, _| write(view, rect));
     if ok {
         // The frame came from xnuhost's shadow (`Frame`), not from the guest's blob the copy thread hashes: what is on
         // the panel is no longer the frame its baseline describes. Bumped before `drm_write` is let go, so the copy
@@ -5081,7 +5130,7 @@ fn drm_take_commit(drm: &mut Drm) -> Option<PendingCommit> {
         return None;
     }
     drm.chain.begin_submit().map(|buf| {
-        let (fb, idfb_seq) = drm.chain.tagged_framebuffer(buf, drm.bufs[buf].fb);
+        let (fb, idfb_seq, idfb_lit) = drm.chain.tagged_framebuffer(buf, drm.bufs[buf].fb);
         PendingCommit {
             present: drm.present,
             buf,
@@ -5096,6 +5145,7 @@ fn drm_take_commit(drm: &mut Drm) -> Option<PendingCommit> {
                 0
             },
             idfb_seq,
+            idfb_lit,
         }
     })
 }
@@ -5104,7 +5154,12 @@ fn drm_take_commit(drm: &mut Drm) -> Option<PendingCommit> {
 /// `OUT_FENCE_PTR` / `PAGE_FLIP_EVENT`, legacy `PAGE_FLIP`, or `SETCRTC`, executed without holding `Mutex<Drm>`) and
 /// polls `sync_file` fences / `DRM_EVENT_FLIP_COMPLETE` alongside `drm_wake`. Sleeps in `poll(2)` with zero timer
 /// wakeups while idle.
+fn idfb_is_newer(last: Option<u32>, seq: u32) -> bool {
+    seq != 0 && last.is_none_or(|old| (seq.wrapping_sub(old) as i32) > 0)
+}
+
 fn drm_events_main() {
+    let mut last_ready_idfb = None;
     let Some(d) = DISPLAY.get() else { return };
     let Some(m) = d.drm.as_ref() else { return };
     let drm_fd = lock_drm(m).fd.as_raw_fd();
@@ -5221,7 +5276,7 @@ fn drm_events_main() {
                     while let Some(inf) = drm.chain.retire_up_to_seq(seq, &signalled_seqs) {
                         if signalled_seqs.contains(&inf.seq) {
                             if let Some(idfb) = inf.idfb_seq {
-                                logi!("display: IDFB complete publication_seq={} kms_seq={} fb={} method=sync_file timestamp_ns={} guest_panel_on={} guest_panel_aod={}", idfb, inf.seq, drm.bufs[inf.buf].fb, xh_core::time::monotonic_ns(), IDFB_GUEST_PANEL_ON.load(Ordering::Acquire), IDFB_GUEST_PANEL_AOD.load(Ordering::Acquire));
+                                logi!("display: IDFB complete publication_seq={} kms_seq={} fb={} method=sync_file lit={:?} timestamp_ns={} guest_panel_on={} guest_panel_aod={}", idfb, inf.seq, drm.bufs[inf.buf].fb, inf.idfb_lit, xh_core::time::monotonic_ns(), IDFB_GUEST_PANEL_ON.load(Ordering::Acquire), IDFB_GUEST_PANEL_AOD.load(Ordering::Acquire));
                             }
                             drm_record_retire(&mut drm, inf.since_us, now);
                         }
@@ -5249,7 +5304,7 @@ fn drm_events_main() {
                         if seq == oldest {
                             if let Some(inf) = drm.chain.retire_oldest_confirmed() {
                                 if let Some(idfb) = inf.idfb_seq {
-                                    logi!("display: IDFB complete publication_seq={} kms_seq={} fb={} method=page_flip timestamp_ns={} guest_panel_on={} guest_panel_aod={}", idfb, inf.seq, drm.bufs[inf.buf].fb, xh_core::time::monotonic_ns(), IDFB_GUEST_PANEL_ON.load(Ordering::Acquire), IDFB_GUEST_PANEL_AOD.load(Ordering::Acquire));
+                                    logi!("display: IDFB complete publication_seq={} kms_seq={} fb={} method=page_flip lit={:?} timestamp_ns={} guest_panel_on={} guest_panel_aod={}", idfb, inf.seq, drm.bufs[inf.buf].fb, inf.idfb_lit, xh_core::time::monotonic_ns(), IDFB_GUEST_PANEL_ON.load(Ordering::Acquire), IDFB_GUEST_PANEL_AOD.load(Ordering::Acquire));
                                 }
                                 drm_record_retire(&mut drm, inf.since_us, now);
                             }
@@ -5288,9 +5343,17 @@ fn drm_events_main() {
             let result = drm_commit_unlocked(drm_fd, c);
             let t1 = now_us();
             let mut drm = lock_drm(m);
-            drm_apply_commit(d, &mut drm, c, result, t0, t1);
+            let accepted_idfb = drm_apply_commit(d, &mut drm, c, result, t0, t1);
             let closed = drm.closed;
             drop(drm);
+            if !closed {
+                if let Some((seq, lit)) = accepted_idfb {
+                    if idfb_is_newer(last_ready_idfb, seq) {
+                        last_ready_idfb = Some(seq);
+                        crate::session::guest_frame(lit);
+                    }
+                }
+            }
             d.drm_flipped.notify_all();
             if closed {
                 return;
@@ -5843,17 +5906,23 @@ pub fn fence_completed(fd: RawFd) -> bool {
 /// a complete source via xnuhost's shadow and flushes. One copy a frame (until 2026-11-28 two: into xnuhost's frame, then into the
 /// buffer).
 pub fn scanout_write(damage: Rect, write: &mut dyn FnMut(&Frame, Rect) -> bool) -> Option<bool> {
-    scanout_write_idfb_inner(damage, None, write)
+    scanout_write_idfb_inner(damage, None, None, write)
 }
 
 /// IDFB-specific entry point: carries the guest sequence as side metadata through the existing dumb-buffer KMS chain.
-pub fn scanout_write_idfb(damage: Rect, idfb_seq: u32, write: &mut dyn FnMut(&Frame, Rect) -> bool) -> Option<bool> {
-    scanout_write_idfb_inner(damage, Some(idfb_seq), write)
+pub fn scanout_write_idfb(
+    damage: Rect,
+    idfb_seq: u32,
+    idfb_lit: &std::sync::atomic::AtomicBool,
+    write: &mut dyn FnMut(&Frame, Rect) -> bool,
+) -> Option<bool> {
+    scanout_write_idfb_inner(damage, Some(idfb_seq), Some(idfb_lit), write)
 }
 
 fn scanout_write_idfb_inner(
     damage: Rect,
     idfb_seq: Option<u32>,
+    idfb_lit: Option<&std::sync::atomic::AtomicBool>,
     write: &mut dyn FnMut(&Frame, Rect) -> bool,
 ) -> Option<bool> {
     let d = DISPLAY.get()?;
@@ -5866,7 +5935,7 @@ fn scanout_write_idfb_inner(
     drm.view(&d.frame, 0)?;
     drop(drm);
     crate::input::frame_shown(); // input.rs's touch-to-frame measurement
-    Some(drm_sync_frame_idfb(d, m, damage, idfb_seq, write))
+    Some(drm_sync_frame_idfb(d, m, damage, idfb_seq, idfb_lit, write))
 }
 
 /// A blob scanout's frame for the DRM copy thread: the guest's segments (rows of `stride` bytes from byte `offset`, the
@@ -6437,7 +6506,7 @@ fn drm_copy_main() {
         let gpu_bytes_before = gpu_bytes;
         let mut bytes = 0u64;
         let mut copy_time: Option<(i64, i64)> = None;
-        let ok = drm_frame_locked(d, m, &writer, damage, true, None, &mut |view, (x, y, w, h), target| {
+        let ok = drm_frame_locked(d, m, &writer, damage, true, None, None, &mut |view, (x, y, w, h), target| {
             let begin = now_us();
             if let Some(target) = target {
                 if gpu.copy(d, &job, view, (x, y, w, h), target) {
@@ -6713,15 +6782,15 @@ static DROPPED: AtomicU32 = AtomicU32::new(0);
 
 /// The rectangle changed (already copied into the frame).
 pub fn flush(x: u32, y: u32, w: u32, h: u32) {
-    flush_idfb_inner(x, y, w, h, None);
+    flush_idfb_inner(x, y, w, h, None, None);
 }
 
 /// Flushes the existing shadow frame while carrying the IDFB sequence through the same KMS buffer chain.
-pub fn flush_idfb(x: u32, y: u32, w: u32, h: u32, idfb_seq: u32) {
-    flush_idfb_inner(x, y, w, h, Some(idfb_seq));
+pub fn flush_idfb(x: u32, y: u32, w: u32, h: u32, idfb_seq: u32, idfb_lit: bool) {
+    flush_idfb_inner(x, y, w, h, Some(idfb_seq), Some(idfb_lit));
 }
 
-fn flush_idfb_inner(x: u32, y: u32, w: u32, h: u32, idfb_seq: Option<u32>) {
+fn flush_idfb_inner(x: u32, y: u32, w: u32, h: u32, idfb_seq: Option<u32>, idfb_lit: Option<bool>) {
     crate::input::frame_shown(); // input.rs's touch-to-frame measurement
     let Some(d) = DISPLAY.get() else { return };
     if let Some(m) = d.drm.as_ref() {
@@ -6731,7 +6800,8 @@ fn flush_idfb_inner(x: u32, y: u32, w: u32, h: u32, idfb_seq: Option<u32>) {
             drm.needs_fit(&frame).then(|| drm.full(&frame))
         };
         if let Some(full) = fit {
-            drm_sync_frame_idfb(d, m, full, idfb_seq, &mut |view, _| {
+            let lit = idfb_lit.map(std::sync::atomic::AtomicBool::new);
+            drm_sync_frame_idfb(d, m, full, idfb_seq, lit.as_ref(), &mut |view, _| {
                 let mut fit = d.drm_fit_state.lock().unwrap_or_else(|e| e.into_inner());
                 let start = now_us();
                 let written = copy_fitted_shadow(&frame, view, &mut fit.scratch);
@@ -6743,7 +6813,8 @@ fn flush_idfb_inner(x: u32, y: u32, w: u32, h: u32, idfb_seq: Option<u32>) {
                 written
             });
         } else {
-            drm_sync_frame_idfb(d, m, (x, y, w, h), idfb_seq, &mut |view, r| copy_frame(&frame, view, r));
+            let lit = idfb_lit.map(std::sync::atomic::AtomicBool::new);
+            drm_sync_frame_idfb(d, m, (x, y, w, h), idfb_seq, lit.as_ref(), &mut |view, r| copy_frame(&frame, view, r));
         }
     }
     if d.backend != DisplayBackend::Shm {
@@ -6862,25 +6933,54 @@ mod idfb_diagnostic_tests {
     use super::*;
 
     #[test]
+    fn accepted_idfb_only_reports_success_with_complete_metadata() {
+        use crate::ready::{ReadyState, ReadyWhy};
+        let mut rule = ReadyState::new();
+        let (_, lit) = accepted_idfb(&CommitResult::FlipOk, Some(1), Some(true)).unwrap();
+        assert_eq!(rule.on_frame(lit, 120, 1000), ReadyWhy::Content);
+        assert_eq!(rule.on_frame(lit, 120, 1001), ReadyWhy::Already);
+        let (_, lit) = accepted_idfb(&CommitResult::SetCrtcOk, Some(2), Some(false)).unwrap();
+        let mut black = ReadyState::new();
+        assert_eq!(black.on_frame(lit, 120, 1000), ReadyWhy::Not);
+        assert_eq!(black.on_tick(120, 120999), ReadyWhy::Not);
+        assert_eq!(black.on_tick(120, 121000), ReadyWhy::BlackTimeout);
+        assert_eq!(accepted_idfb(&CommitResult::Busy, Some(3), Some(true)), None);
+        assert_eq!(accepted_idfb(&CommitResult::Failed(std::io::ErrorKind::Other.into()), Some(3), Some(true)), None);
+        assert_eq!(accepted_idfb(&CommitResult::FlipOk, None, None), None);
+    }
+
+    #[test]
+    fn idfb_readiness_rejects_replays_and_accepts_wrap() {
+        assert!(idfb_is_newer(None, 1));
+        assert!(!idfb_is_newer(None, 0));
+        assert!(!idfb_is_newer(Some(42), 42));
+        assert!(!idfb_is_newer(Some(42), 41));
+        assert!(idfb_is_newer(Some(u32::MAX), 1));
+        assert!(!idfb_is_newer(Some(1), u32::MAX));
+    }
+
+    #[test]
     fn idfb_tag_survives_queue_and_kms_completion_bookkeeping() {
         let mut chain = Chain::new(3, 64, 64);
-        let (ready, replaced) = chain.queue_ready_tagged(1, Some(41));
+        let (ready, replaced) = chain.queue_ready_tagged(1, Some(41), Some(true));
         assert!(ready);
         assert_eq!(replaced, None);
         let b = chain.begin_submit().unwrap();
         assert_eq!(chain.idfb_seq[b], Some(41));
+        assert_eq!(chain.idfb_lit[b], Some(true));
         chain.finish_submit_ok(b, 7, 100, None);
         let inflight = chain.inflight[0].as_ref().unwrap();
         assert_eq!(inflight.seq, 7);
         assert_eq!(inflight.idfb_seq, Some(41));
+        assert_eq!(inflight.idfb_lit, Some(true));
         assert_eq!(inflight.buf, 1);
     }
 
     #[test]
     fn replacing_ready_idfb_reports_replaced_sequence() {
         let mut chain = Chain::new(3, 64, 64);
-        assert_eq!(chain.queue_ready_tagged(1, Some(12)), (true, None));
-        let (ready, replaced) = chain.queue_ready_tagged(2, Some(13));
+        assert_eq!(chain.queue_ready_tagged(1, Some(12), Some(false)), (true, None));
+        let (ready, replaced) = chain.queue_ready_tagged(2, Some(13), Some(true));
         assert!(ready);
         assert_eq!(replaced, Some(12));
         assert_eq!(chain.idfb_seq[2], Some(13));
@@ -6890,11 +6990,12 @@ mod idfb_diagnostic_tests {
     #[test]
     fn begin_reports_the_idfb_frame_it_replaces() {
         let mut chain = Chain::new(2, 64, 64);
-        assert_eq!(chain.queue_ready_tagged(1, Some(77)), (true, None));
+        assert_eq!(chain.queue_ready_tagged(1, Some(77), Some(false)), (true, None));
         let (buffer, _, replaced) = chain.begin_tagged().unwrap();
         assert_eq!(buffer, 1);
         assert_eq!(replaced, Some(77));
         assert_eq!(chain.idfb_seq[1], None);
+        assert_eq!(chain.idfb_lit[1], None);
     }
 
     #[test]
@@ -6920,9 +7021,9 @@ mod idfb_diagnostic_tests {
     #[test]
     fn framebuffer_id_uses_the_tagged_buffer_slot() {
         let mut chain = Chain::new(3, 64, 64);
-        chain.queue_ready_tagged(2, Some(1234));
-        let (fb, publication_seq) = chain.tagged_framebuffer(2, 196);
-        assert_eq!((fb, publication_seq), (196, Some(1234)));
+        chain.queue_ready_tagged(2, Some(1234), Some(true));
+        let (fb, publication_seq, lit) = chain.tagged_framebuffer(2, 196);
+        assert_eq!((fb, publication_seq, lit), (196, Some(1234), Some(true)));
     }
 }
 
