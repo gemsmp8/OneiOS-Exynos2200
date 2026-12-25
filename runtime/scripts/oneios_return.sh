@@ -1051,35 +1051,51 @@ fi
 # the old display state is trusted: the composer is restarted, surfaceflinger
 # with it, and the boot animation covers One UI's start. Each must come back,
 # or the phone reboots.
-COMPOSER_SVC=""
-for c in vendor.qti.hardware.display.composer vendor.hwcomposer-3; do
-    [ -n "$(getprop init.svc.$c)" ] && { COMPOSER_SVC=$c; break; }
-done
-[ -n "$COMPOSER_SVC" ] || COMPOSER_SVC=$(getprop | sed -n 's/^\[init\.svc\.\([^]]*\)\]: \[running\]$/\1/p' | grep -m1 -E 'hwcomposer|display\.composer|graphics\.composer')
+# BEGIN composer recovery helpers
+find_composer_service() {
+    local c
+    for c in vendor.qti.hardware.display.composer vendor.hwcomposer-3 vendor.hwcomposer-2-4; do
+        [ "$(getprop "init.svc.$c")" = running ] && { echo "$c"; return 0; }
+    done
+    getprop | sed -n 's/^\[init\.svc\.\([^]]*\)\]: \[running\]$/\1/p' |
+        grep -m1 -E 'hwcomposer|display\.composer|graphics\.composer'
+}
+wait_composer_restart() {
+    local svc="$1" old="$2" n=0 pid
+    while [ "$n" -lt 20 ]; do
+        pid=$(getprop "init.svc_debug_pid.$svc")
+        if [ "$(getprop "init.svc.$svc")" = running ] &&
+           [ -n "$pid" ] && [ "$pid" != 0 ] && [ "$pid" != "$old" ]; then
+            return 0
+        fi
+        sleep 0.5; n=$((n + 1))
+    done
+    return 1
+}
+# END composer recovery helpers
+COMPOSER_SVC=$(find_composer_service)
 [ -n "$COMPOSER_SVC" ] || failsafe "no display composer service found"
 C_OLD=$(getprop "init.svc_debug_pid.$COMPOSER_SVC")
 SF_OLD=$(pidof surfaceflinger 2>/dev/null)
 setprop ctl.restart "$COMPOSER_SVC"
-# The new composer, not the old one on its way out: init's pid for the
-# service has changed (a second's wait where init publishes none).
-[ -n "$C_OLD" ] || sleep 1
-n=0
-while [ $n -lt 20 ]; do
-    if [ "$(getprop "init.svc.$COMPOSER_SVC")" = running ]; then
-        [ -z "$C_OLD" ] || [ "$(getprop "init.svc_debug_pid.$COMPOSER_SVC")" != "$C_OLD" ] && break
-    fi
-    sleep 0.5; n=$((n + 1))
-done
-[ $n -lt 20 ] || failsafe "the display composer $COMPOSER_SVC did not restart (pid still '$C_OLD', $(getprop "init.svc.$COMPOSER_SVC"))"
-# The vendor manifest says which composer interface this phone serves.
-if grep -rqs 'android.hardware.graphics.composer3' "$T/vendor/etc/vintf/"; then
+wait_composer_restart "$COMPOSER_SVC" "$C_OLD" ||
+    failsafe "the display composer $COMPOSER_SVC did not restart (was '$C_OLD', $(getprop "init.svc.$COMPOSER_SVC"))"
+# The Samsung HWC 2.4 service is HIDL; verify its exact interface.
+if [ "$COMPOSER_SVC" = vendor.hwcomposer-2-4 ]; then
+    n=0
+    while [ "$n" -lt 20 ]; do
+        timeout 3 lshal list -i 2>/dev/null | grep -q 'android.hardware.graphics.composer@2.4::IComposer/default' && break
+        sleep 0.5; n=$((n + 1))
+    done
+    [ "$n" -lt 20 ] || failsafe "the display composer (HWC 2.4) did not come back"
+elif grep -rqs 'android.hardware.graphics.composer3' "$T/vendor/etc/vintf/"; then
     wait_found android.hardware.graphics.composer3.IComposer/default 10 || failsafe "the display composer did not come back"
 else
     n=0
-    while [ $n -lt 20 ] && ! timeout 3 lshal list -i 2>/dev/null | grep -q 'android\.hardware\.graphics\.composer@[0-9.]*::IComposer/default'; do
+    while [ "$n" -lt 20 ] && ! timeout 3 lshal list -i 2>/dev/null | grep -q 'android\.hardware\.graphics\.composer@[0-9.]*::IComposer/default'; do
         sleep 0.5; n=$((n + 1))
     done
-    [ $n -lt 20 ] || failsafe "the display composer (HIDL) did not come back"
+    [ "$n" -lt 20 ] || failsafe "the display composer (HIDL) did not come back"
 fi
 # surfaceflinger was the old composer's client: it ends with it and init
 # starts it again. One that is still the old process after 5 s is restarted by

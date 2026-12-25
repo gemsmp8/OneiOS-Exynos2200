@@ -5495,15 +5495,32 @@ mod tests {
             },
         );
 
+        let assert_frame_reply = |reply: &[u8], request: u64| {
+            let header = parse_vt_header(reply).unwrap();
+            assert_eq!(
+                (header.msg_type, header.flags, header.uuid, header.request),
+                (cc(b"efrm"), FLAG_REPLY, uuid, request)
+            );
+            assert_eq!(param_s32(reply, cc(b",err")), Some(0));
+        };
+        // The worker can emit a notification before the request handler posts efrm's reply.
+        let frame_reply_and_event = |request, event_type| {
+            let mut reply = dequeue_guest(queue_addr);
+            let mut event = dequeue_guest(queue_addr);
+            if parse_vt_header(&reply).unwrap().msg_type == event_type {
+                std::mem::swap(&mut reply, &mut event);
+            }
+            assert_frame_reply(&reply, request);
+            assert_eq!(parse_vt_header(&event).unwrap().msg_type, event_type);
+            event
+        };
+
         let mut w_frm = VtWriter::new(cc(b"efrm"), FLAG_REQUEST, &uuid, 5);
         w_frm.s64(cc(b",frm"), 500);
         w_frm.para(cc(b",pts"), cc(b"=tim"), &[0u8; 24]);
         w_frm.uuid(cc(b",uui"), &[0x44u8; 16]);
         send_guest_msg(handle, send_addr, &w_frm.into_bytes(), &[surf_id]);
-        let r_frm = dequeue_guest(queue_addr);
-        assert_eq!(param_s32(&r_frm, cc(b",err")), Some(0));
-
-        let efds = dequeue_guest(queue_addr);
+        let efds = frame_reply_and_event(5, cc(b"Efds"));
         let h_efds = parse_vt_header(&efds).unwrap();
         assert_eq!(h_efds.msg_type, cc(b"Efds"));
         assert_eq!(param_s32(&efds, cc(b",cod")), Some(cc(b"avc1") as i32));
@@ -5569,8 +5586,7 @@ mod tests {
         frame.para(cc(b",dur"), cc(b"=tim"), &test_time(1, 60, 1));
         frame.uuid(cc(b",uui"), &[0x55; 16]);
         send_guest_msg(handle, send_addr, &frame.into_bytes(), &[bgra_surface]);
-        assert_eq!(param_s32(&dequeue_guest(queue_addr), cc(b",err")), Some(0));
-        let eemt = dequeue_guest(queue_addr);
+        let eemt = frame_reply_and_event(6, cc(b"Eemt"));
         let header = parse_vt_header(&eemt).unwrap();
         assert_eq!(header.msg_type, cc(b"Eemt"));
         assert_eq!(param_s64(&eemt, cc(b",frm")), Some(TEST_BGRA_FRAME_ID));
@@ -5611,7 +5627,6 @@ mod tests {
             f.para(cc(b",pts"), cc(b"=tim"), &[0; 24]);
             f.uuid(cc(b",uui"), &[0x66; 16]);
             send_guest_msg(handle, send_addr, &f.into_bytes(), &[surf_id]);
-            assert_eq!(param_s32(&dequeue_guest(queue_addr), cc(b",err")), Some(0));
         };
         let answer = |msg: &[u8], kind: &[u8; 4], err: i32| {
             let h = parse_vt_header(msg).unwrap();
@@ -5622,7 +5637,7 @@ mod tests {
         };
         for (id, err) in [(502, VT_PARAMETER_ERR), (503, 0)] {
             submit(id);
-            answer(&dequeue_guest(queue_addr), b"Efds", err);
+            answer(&frame_reply_and_event(id as u64, cc(b"Efds")), b"Efds", err);
             let sample = dequeue_guest(queue_addr);
             assert_eq!(param_s64(&sample, cc(b",frm")), Some(id));
             assert_eq!(param_s32(&sample, cc(b",err")), Some(err));
@@ -5633,6 +5648,7 @@ mod tests {
             answer(&sample, b"Eemt", 0);
         }
         submit(504);
+        assert_frame_reply(&dequeue_guest(queue_addr), 504);
         let complete = |request| {
             send_guest_msg(
                 handle,
@@ -5644,6 +5660,7 @@ mod tests {
         complete(24);
         complete(25);
         submit(505);
+        assert_frame_reply(&dequeue_guest(queue_addr), 505);
         release_frame.send(()).unwrap();
         let picture = dequeue_guest(queue_addr);
         assert_eq!(param_s64(&picture, cc(b",frm")), Some(504));
