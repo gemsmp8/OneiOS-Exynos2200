@@ -357,7 +357,7 @@ impl Session {
                     addon_read = Some(addon);
                     found
                 },
-            );
+            )
         };
         if let Some(why) = &early_2d {
             logi!("gpu: 2D only: {}", why);
