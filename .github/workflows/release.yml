@@ -345,6 +345,29 @@ jobs:
             fi
           done
           if ((attempt > 40)); then echo 'Original assertion did not reproduce in 40 isolated attempts'; fi
+          # Give the worker a head start on the two requests that describe a changed format.
+          python3 - "$source_file" <<'PY'
+          import pathlib
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text()
+          anchor = "                let err = self.handle_efrm(&h.uuid, msg, surfaces);"
+          assert source.count(anchor) == 1
+          delay = """
+                          if h.request == 502 || h.request == 503 {
+                              std::thread::sleep(Duration::from_millis(100));
+                          }"""
+          path.write_text(source.replace(anchor, anchor + delay))
+          PY
+          if bash runtime/ikernel/test-host.sh "$test_name" -- --exact --test-threads=1 > "$RUNNER_TEMP/encoder-interleaved.log" 2>&1; then
+            echo 'Expected original test to fail when the worker posts first' >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/encoder-interleaved.log"
+          grep -q 'left: None' "$RUNNER_TEMP/encoder-interleaved.log"
+          grep -q 'right: Some(0)' "$RUNNER_TEMP/encoder-interleaved.log"
+          echo 'Reproduced original assertion with a worker-first schedule'
           git restore -- "$source_file"
           trap - EXIT
           for ((attempt=1; attempt<=40; attempt++)); do
