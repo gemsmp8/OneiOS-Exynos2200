@@ -325,6 +325,31 @@ jobs:
       - name: Test phone benchmarks, prelink pairing and iKernel upgrades
         if: matrix.shard == 'tools'
         run: cargo test --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-phone --lib -- --test-threads=8 benchmark::tests kb::tests ikernel::prepare_v54::upgrade
+      - name: Reproduce and repeat the encoder lifecycle test
+        if: matrix.shard == 'ikernel'
+        run: |
+          set -euo pipefail
+          test_name=codec::tests::encoder_session_lifecycle_emits_efds_and_eemt
+          source_file=runtime/ikernel/src/codec.rs
+          baseline=12f4745bf9abf349a0772b917e488fc31558ef00
+          git fetch --no-tags --depth=1 origin "$baseline"
+          git show "$baseline:$source_file" > "$source_file"
+          trap 'git restore -- "$source_file"' EXIT
+          for ((attempt=1; attempt<=40; attempt++)); do
+            if ! bash runtime/ikernel/test-host.sh "$test_name" -- --exact --test-threads=1 > "$RUNNER_TEMP/encoder-baseline.log" 2>&1; then
+              cat "$RUNNER_TEMP/encoder-baseline.log"
+              grep -q 'left: None' "$RUNNER_TEMP/encoder-baseline.log"
+              grep -q 'right: Some(0)' "$RUNNER_TEMP/encoder-baseline.log"
+              echo "Reproduced original assertion in isolated attempt $attempt"
+              break
+            fi
+          done
+          if ((attempt > 40)); then echo 'Original assertion did not reproduce in 40 isolated attempts'; fi
+          git restore -- "$source_file"
+          trap - EXIT
+          for ((attempt=1; attempt<=40; attempt++)); do
+            bash runtime/ikernel/test-host.sh "$test_name" -- --exact --test-threads=1
+          done
       - name: Test native ikernel and ikernel-gpuhost Rust crates
         if: matrix.shard == 'ikernel'
         run: |
