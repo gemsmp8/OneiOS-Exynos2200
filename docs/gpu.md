@@ -4,13 +4,44 @@
 `CA_FP16_MIN_HEADROOM` is `debug_values[83]` (81 before). Only the Gunyah guest kit carries this plug-in. Built, the
 hooks file checked against the pinned plug-in source; **not run in a guest**.
 
-**Galaxy S22 Exynos (Xclipse 920):** the existing `gpu3d_amdgpu` transport can speak the AMDGPU DRM UAPI exposed by
-an SGPU render node, but the Xclipse 920 device import path is unverified and the existing Radeon guest plug-in is
-for iOS 16.5 (`iPhone10,3 20F66`), not iOS 27.2.1 (`iPhone18,2 24B156`). Keep this S22 at `gpu=2d`. The new
-`gpuctl import-only /dev/dri/renderD128` preflight checks a small system-heap dma-buf import without GPU mapping or
-submission; the staged command and its limits are in [s22-exynos.md](s22-exynos.md). A successful import alone is not
-evidence of a working Metal or display path.
+**Galaxy S22 Exynos (Xclipse 920).** The S22 stays at `gpu=2d` while SGPU UAPI and guest compatibility are
+verified. The AMDGPU transport is the candidate for Samsung's SGPU. The scope of the kernel source audit and the
+diagnostic safety gates are in [s22-exynos.md](s22-exynos.md).
 # GPU: virtio-gpu 3D on the phone's Adreno
+
+## Radeon Metal on the S22's iOS 27.2.1 guest
+
+The Radeon guest path is Metal and AIR through `OneiOSRadeonMetal` and `libOneiOSRadeonAir.dylib`, then NIR and
+Mesa radeonsi/ACO. Mesa's Darwin vdrm transport opens `IOAcceleratorES` with user-client type `0x4149`. The hosted
+kernel tunnels those calls to virtio-gpu's AMDGPU DRM context, and `xnuhost` submits through Samsung SGPU. The
+stock hosted `NativeAdrenoMetalV2` and the optional `metal2vulkan-rt` with Turnip target the MSM/KGSL path. Their
+24B156 builds establish a guest toolchain precedent for iOS 27, with a different GPU interface and shader backend.
+
+The Radeon kit has several 20F66 dependencies. The Mesa, Metal and GLES builds link as `arm64-apple-ios16.5`
+against 20F66 stubs. The Metal and GLES bundle builders emit `iPhone10,3 20F66`, and `build guest radeon` verifies
+that target. The A56 placement code compares the kit target with the image model and build before writing
+`kernel.kc.gpuaddon` and merging the executable CDHashes into owner trust. The hosted AMDGPU renderer also
+requires the Radeon executable and a matching build marker in its addon before it can expose 3D. A new bundle
+needs its own validated target record, Mach-O bindings, signatures and matching trust metadata.
+
+The compiler and bundle checks leave private runtime ABI work. `userland/metal-amd/plugin/redwoodmetal.m` uses
+20F66's private Metal classes, command queue and buffer methods, and pipeline-cache device-info layout.
+`userland/metal-amd/gl/plugin/gli_table.c` uses 20F66 OpenGLES loader addresses and expected instruction words.
+The 24B156 hosted GPU kernel manifests and the Adreno hooks in `userland/metal/hooks/iPhone18,2-24B156.json`
+provide evidence for their respective interfaces. The Radeon renderer still needs its class layouts, selectors,
+Metal/AIR inputs, and IOSurface ownership and presentation verified against the exact 24B156 guest. A public
+iPhoneOS SDK can supply headers and public stubs. Private Mach-O imports and private object layouts require
+matching evidence from the 24B156 guest. This audit produced no Radeon bundle for that build.
+
+The first guest development step is to build the existing Darwin vdrm and `oneios-amdgpu-probe` for the
+verified 24B156 ABI. Check Mesa's Xclipse device identification, shader ISA, and addrlib selection against
+the 920's measured device and hardware-IP records. The existing `--screen` probe checks fenced buffer and
+texture clears with readback. Running it in a guest requires a verified SGPU host path and either a matching
+Radeon bundle or a separately designed diagnostic harness with the same host safety checks. The shipping
+guest keeps its addon gate. For a Metal trial, build a separate 24B156 Radeon bundle, validate its required
+imports and target metadata, and test a Metal draw and IOSurface presentation before testing CoreAnimation
+and SpringBoard. Audit the GLES companion separately if the 24B156 render server needs that path.
+Measure UI performance after establishing physical Xclipse 920 execution.
 
 **Hosted XNU default Metal runtime: `UniXNU/NativeMetal` (`NativeAdrenoMetalV2`, 2026-12-20).**
 `oneios-tool build guest metal`, `build all`, and `release` now default to

@@ -43,6 +43,7 @@
 mod addon;
 mod fences;
 pub mod selftest;
+pub mod sgpu;
 pub mod uapi;
 
 pub use addon::{bundle_targets, gl_in_addon, kernel_knows_gl, plugin_in_addon, Plugin, GL_PLUGIN, PLUGIN};
@@ -74,6 +75,11 @@ const PENDING_MAX: usize = 1 << 16;
 /// What the renderer asks of the system: the render node, its ioctls, and guest pages as dma-bufs. [`System`] on the
 /// phone; the tests' stand-in for amdgpu (tests/standin.rs).
 pub trait Dev: Send + Sync {
+    /// Checks the host capability before any 3D work.
+    fn check_execution(&self) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Opens a node read-write, close-on-exec.
     fn open(&self, path: &str) -> Result<OwnedFd, Errno>;
     /// An ioctl.
@@ -92,6 +98,13 @@ pub trait Dev: Send + Sync {
 pub struct System;
 
 impl Dev for System {
+    fn check_execution(&self) -> Result<(), String> {
+        if sgpu::execution_blocked() {
+            return Err(sgpu::BLOCKED.into());
+        }
+        Ok(())
+    }
+
     fn open(&self, path: &str) -> Result<OwnedFd, Errno> {
         let c = CString::new(path).map_err(|_| Errno(libc::EINVAL))?;
         // SAFETY: a NUL-terminated path; no O_CREAT, so no mode.
@@ -504,6 +517,7 @@ impl Amdgpu {
         heap: bool,
         log: LogFn,
     ) -> Result<Amdgpu, String> {
+        dev.check_execution()?;
         if pool_pa < ram_phys || pool_size > ram_size || pool_pa - ram_phys > ram_size - pool_size {
             return Err("the pool must lie in the RAM".into());
         }

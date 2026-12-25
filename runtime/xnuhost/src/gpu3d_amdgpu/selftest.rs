@@ -30,56 +30,6 @@ const NOP: u32 = 0x8000_0000;
 const PHYS: u64 = 0x20_0000_0000; // any address: the "guest physical" base of the memfd
 const PAGE: u64 = 4096;
 
-/// A bounded SGPU compatibility check that allocates one system-heap dma-buf and imports it into the render node.
-/// It deliberately does not map the object, create a context, or submit GPU work.
-pub fn import_only(dev: &dyn Dev, node: &str) -> Result<String, String> {
-    #[repr(C)]
-    struct HeapAlloc {
-        len: u64,
-        fd: u32,
-        fd_flags: u32,
-        heap_flags: u64,
-    }
-    const DMA_HEAP_IOCTL_ALLOC: u32 = xh_core::ioctl::iowr(b'H', 0, std::mem::size_of::<HeapAlloc>());
-    const BYTES: u64 = 64 * 1024;
-
-    let heap = dev
-        .open("/dev/dma_heap/system")
-        .map_err(|e| format!("open /dev/dma_heap/system: errno {} ({})", e.0, xh_core::sys::strerror(e.0)))?;
-    let mut allocation = HeapAlloc { len: BYTES, fd: 0, fd_flags: libc::O_RDWR as u32, heap_flags: 0 };
-    // SAFETY: the request is DMA_HEAP_IOCTL_ALLOC and allocation has the kernel UAPI layout.
-    unsafe { xh_core::ioctl::ioctl(heap.as_raw_fd(), DMA_HEAP_IOCTL_ALLOC, &mut allocation) }.map_err(|e| {
-        let errno = e.raw_os_error().unwrap_or(libc::EIO);
-        format!(
-            "DMA_HEAP_IOCTL_ALLOC (/dev/dma_heap/system, {BYTES} bytes): errno {errno} ({})",
-            xh_core::sys::strerror(errno)
-        )
-    })?;
-    // SAFETY: DMA_HEAP_IOCTL_ALLOC returned a new descriptor in allocation.fd.
-    let buffer = unsafe { OwnedFd::from_raw_fd(allocation.fd as RawFd) };
-    let render = dev.open(node).map_err(|e| format!("open {node}: errno {}", e.0))?;
-    let (driver, version) =
-        super::driver(dev, render.as_raw_fd()).map_err(|e| format!("{node}: DRM_IOCTL_VERSION: errno {}", e.0))?;
-    if !super::DRIVERS.contains(&driver.as_str()) {
-        return Err(format!("{node}: DRM_IOCTL_VERSION reports {driver}, expected amdgpu"));
-    }
-    let handle = prime_import(dev, render.as_raw_fd(), buffer.as_raw_fd()).map_err(|e| {
-        format!(
-            "DRM_IOCTL_PRIME_FD_TO_HANDLE ({driver} {}.{}.{}, dma-heap): errno {} ({})",
-            version[0],
-            version[1],
-            version[2],
-            e.0,
-            xh_core::sys::strerror(e.0)
-        )
-    })?;
-    let mut close = DrmGemClose { handle, pad: 0 };
-    call(dev, render.as_raw_fd(), DRM_IOCTL_GEM_CLOSE, &mut close).map_err(|e| {
-        format!("DRM_IOCTL_GEM_CLOSE (import handle {handle}): errno {} ({})", e.0, xh_core::sys::strerror(e.0))
-    })?;
-    Ok(format!("{node}: {driver} {}.{}.{} imported {BYTES} bytes from /dev/dma_heap/system with PRIME; no GPU command submitted", version[0], version[1], version[2]))
-}
-
 fn fail(log: LogFn, what: &str, why: impl std::fmt::Display) -> String {
     let line = format!("gpu: self-test: FAIL at {what}: {why}");
     log(0, &line);
@@ -223,6 +173,10 @@ fn raw(dev: &dyn Dev, node: &str, heap: bool, log: LogFn) -> Result<(), String> 
 struct OneEach(Arc<dyn Dev>);
 
 impl Dev for OneEach {
+    fn check_execution(&self) -> Result<(), String> {
+        self.0.check_execution()
+    }
+
     fn open(&self, path: &str) -> Result<OwnedFd, Errno> {
         self.0.open(path)
     }
@@ -554,6 +508,7 @@ fn renderer(dev: Arc<dyn Dev>, node: &str, heap: bool, log: LogFn) -> Result<(),
 
 /// Both parts on `node`; Err(the FAIL line). `heap`: the RAM is a dma-buf from /dev/dma_heap/system (ram-heap=1).
 pub fn run(dev: Arc<dyn Dev>, node: &str, heap: bool, log: LogFn) -> Result<(), String> {
+    dev.check_execution()?;
     raw(&*dev, node, heap, log)?;
     renderer(dev, node, heap, log)
 }

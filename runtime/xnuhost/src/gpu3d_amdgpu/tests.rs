@@ -1383,3 +1383,28 @@ fn galaxy_a56_xclipse_540_probe_capset_memory_fallback_and_selftest() {
     selftest::run(st, NODE, false, log_line).unwrap();
     assert!(said("device 0x73a0"));
 }
+
+#[test]
+fn execution_gate_refuses_before_open_or_ioctl() {
+    struct Blocked;
+    impl Dev for Blocked {
+        fn check_execution(&self) -> Result<(), String> {
+            Err(sgpu::BLOCKED.into())
+        }
+
+        fn open(&self, _: &str) -> Result<OwnedFd, Errno> {
+            panic!("must refuse before opening a node");
+        }
+
+        unsafe fn ioctl(&self, _: RawFd, _: u32, _: *mut libc::c_void) -> Result<(), Errno> {
+            panic!("must refuse before issuing an ioctl");
+        }
+    }
+
+    let dev = Arc::new(Blocked);
+    for heap in [false, true] {
+        assert_eq!(selftest::run(dev.clone(), NODE, heap, log_line).unwrap_err(), sgpu::BLOCKED);
+        let result = Amdgpu::open(dev.clone(), NODE, -1, 0, 0, &[], 0, std::ptr::null_mut(), 0, heap, log_line);
+        assert!(matches!(result, Err(why) if why == sgpu::BLOCKED));
+    }
+}

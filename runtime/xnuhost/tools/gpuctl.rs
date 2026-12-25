@@ -13,6 +13,8 @@
 //!                     (two udmabufs, by size) and 1100 separate pages (two, by count); commands at the end of each are
 //!                     run by the GPU, so the last udmabuf is bound where it belongs
 //!   gpuctl            all of them, in this order; `routes` only reports there (its failures are not the run's)
+//!   gpuctl sgpu-info NODE
+//!                     query-only DRM compatibility report for the Galaxy S22 Exynos
 //!   gpuctl amdgpu [NODE] [--heap]
 //!                     the Galaxy A56's path (an amdgpu render node, default /dev/dri/renderD128; not in the run of
 //!                     all): xnuhost's start-time self-test (gpu3d_amdgpu/selftest.rs), the fork's raw steps (a udmabuf
@@ -1285,12 +1287,12 @@ enum NoKgsl {
 
 /// The self-test's RAM on this phone: a dma-heap dma-buf when the host row sets ram-heap=1 (the Galaxy A55, whose sgpu
 /// faults on a udmabuf import: docs/a55.md), a udmabuf when a known row does not (the Galaxy A56, the session's own
-/// path), and a dma-heap dma-buf on a phone no row knows (a heap import cannot hit that fault; a udmabuf could).
+/// path), and a dma-heap dma-buf on a phone no row knows (legacy diagnostic heuristic; this does not establish importer compatibility).
 fn heap_for(row: Option<&[&str]>, heap_node: bool) -> (bool, &'static str) {
     match row {
         Some(config) if config.contains(&"ram-heap=1") => (true, "the host row sets ram-heap=1"),
         Some(_) => (false, "the host row keeps the guest RAM in udmabufs"),
-        None if heap_node => (true, "no host row: a dma-heap buffer, which every amdgpu kernel imports"),
+        None if heap_node => (true, "no host row: trying the system DMA heap"),
         None => (false, "no host row and no /dev/dma_heap/system"),
     }
 }
@@ -1332,6 +1334,10 @@ fn whole_run_amdgpu_args(args: &[String], verbose: bool, heap: bool) -> Vec<Stri
 /// `gpuctl amdgpu [NODE] [--heap] [-v]`: the amdgpu self-test xnuhost runs at the start; the exit status.
 fn amdgpu(args: &[String]) -> i32 {
     use xnuhost::gpu3d_amdgpu as amd;
+    if amd::sgpu::execution_blocked() {
+        eprintln!("{}", amd::sgpu::BLOCKED);
+        return 3;
+    }
     VERBOSE.store(args.iter().any(|a| a == "-v"), Ordering::Relaxed);
     let heap = args.iter().any(|a| a == "--heap");
     let node = args.iter().find(|a| *a != "-v" && *a != "--heap").map_or(amd::DEFAULT_NODE, String::as_str);
@@ -1416,6 +1422,19 @@ fn main() {
         VERBOSE.store(true, Ordering::Relaxed);
         what = "all";
     }
+    if what == "sgpu-info" {
+        let [node] = &args[2..] else {
+            eprintln!("usage: gpuctl sgpu-info NODE");
+            std::process::exit(2);
+        };
+        match xnuhost::gpu3d_amdgpu::sgpu::report(node, |line| println!("{line}")) {
+            Ok(()) => std::process::exit(0),
+            Err(why) => {
+                eprintln!("sgpu-info: {why}");
+                std::process::exit(1);
+            }
+        }
+    }
     if what == "amdgpu" {
         std::process::exit(amdgpu(&args[2..]));
     }
@@ -1427,12 +1446,16 @@ fn main() {
     }
     let all = what == "all";
     if !all && !["nodes", "routes", "probe", "submit", "large"].contains(&what) {
-        eprintln!("usage: gpuctl [nodes|routes|probe|submit|large] [-v]\n       gpuctl amdgpu [NODE] [--heap] [-v]\n       gpuctl import-only [NODE]\n       gpuctl addon FILE [BUILD]");
+        eprintln!("usage: gpuctl [nodes|routes|probe|submit|large] [-v]\n       gpuctl amdgpu [NODE] [--heap] [-v]\n       gpuctl sgpu-info NODE\n       gpuctl import-only [NODE]\n       gpuctl addon FILE [BUILD]");
         std::process::exit(2);
     }
     // The whole run is KGSL's. Without /dev/kgsl-3d0 every step after `nodes` fails on the same missing node, so the
     // run tests the GPU the phone has instead: an amdgpu render node's self-test (the Galaxy A55 and A56, Xclipse), with
     // the RAM the host row's session uses, or one line that says 3D is not available.
+    if all && xnuhost::gpu3d_amdgpu::sgpu::execution_blocked() {
+        eprintln!("{}; use gpuctl sgpu-info NODE for DRM queries", xnuhost::gpu3d_amdgpu::sgpu::BLOCKED);
+        std::process::exit(3);
+    }
     if all && !std::path::Path::new(KGSL_NODE).exists() {
         let heap_node = std::path::Path::new("/dev/dma_heap/system").exists();
         match no_kgsl(&xnuhost::gpu3d_amdgpu::System, host_row(), heap_node) {

@@ -333,21 +333,32 @@ impl Session {
         let node = if config.gpu_node.is_empty() { gpu3d_amdgpu::DEFAULT_NODE } else { config.gpu_node.as_str() };
         let kgsl = std::path::Path::new("/dev/kgsl-3d0").exists();
         let mut addon_read: Option<Option<crate::addon::Addon>> = None;
-        let early_2d = gpu3d_amdgpu::early_2d(
-            config.gpu == Gpu::Auto,
-            kgsl,
-            !kgsl && config.gpu == Gpu::Auto && gpu3d_amdgpu::node_check(&gpu3d_amdgpu::System, node).is_ok(),
-            || {
-                // The image set is opened further down; the runtime's addon is taken only for the set's build.
-                let early_build = ImageSet::load(&config.image).ok().flatten().map(|s| s.build);
-                let addon = sidecar(&config.kernel, "gpuaddon", 64 << 20)
-                    .map(|blob| crate::addon::Addon { blob, cdhashes: Vec::new() })
-                    .or_else(|| crate::addon::runtime_addon(&config.runtime, early_build.as_deref()));
-                let found = gpu3d_amdgpu::plugin_in_addon(addon.as_ref().map(|a| a.blob.as_slice()), None);
-                addon_read = Some(addon);
-                found
-            },
-        );
+        let sgpu_blocked = config.gpu != Gpu::TwoD
+            && (config.host.is_some_and(|h| h.0.name == "galaxy-s22-exynos")
+                || gpu3d_amdgpu::sgpu::execution_blocked());
+        if sgpu_blocked && config.gpu == Gpu::ThreeD {
+            loge!("gpu: no 3D: {}", gpu3d_amdgpu::sgpu::BLOCKED);
+            return Err(BootFailed);
+        }
+        let early_2d = if sgpu_blocked {
+            Some(gpu3d_amdgpu::sgpu::BLOCKED.to_owned())
+        } else {
+            gpu3d_amdgpu::early_2d(
+                config.gpu == Gpu::Auto,
+                kgsl,
+                !kgsl && config.gpu == Gpu::Auto && gpu3d_amdgpu::node_check(&gpu3d_amdgpu::System, node).is_ok(),
+                || {
+                    // The image set is opened further down; the runtime's addon is taken only for the set's build.
+                    let early_build = ImageSet::load(&config.image).ok().flatten().map(|s| s.build);
+                    let addon = sidecar(&config.kernel, "gpuaddon", 64 << 20)
+                        .map(|blob| crate::addon::Addon { blob, cdhashes: Vec::new() })
+                        .or_else(|| crate::addon::runtime_addon(&config.runtime, early_build.as_deref()));
+                    let found = gpu3d_amdgpu::plugin_in_addon(addon.as_ref().map(|a| a.blob.as_slice()), None);
+                    addon_read = Some(addon);
+                    found
+                },
+            );
+        };
         if let Some(why) = &early_2d {
             logi!("gpu: 2D only: {}", why);
         }
