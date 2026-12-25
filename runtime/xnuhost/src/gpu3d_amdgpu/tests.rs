@@ -1404,7 +1404,7 @@ fn execution_gate_refuses_before_open_or_ioctl() {
     let dev = Arc::new(Blocked);
     for heap in [false, true] {
         assert_eq!(selftest::run(dev.clone(), NODE, heap, log_line).unwrap_err(), sgpu::BLOCKED);
-        let result = Amdgpu::open(dev.clone(), NODE, -1, 0, 0, &[], 0, std::ptr::null_mut(), 0, heap, log_line);
+        let result = Amdgpu::open(dev.clone(), NODE, -1, 0, 0, &[], 0, std::ptr::null_mut(), 0, 0, heap, log_line);
         assert!(matches!(result, Err(why) if why == sgpu::BLOCKED));
     }
 }
