@@ -1,10 +1,18 @@
-# Focused validation for the Galaxy S22 Exynos host integration. This builds the
-# Rust host/runtime crates and a debug APK; no guest firmware or device boot is used.
+# Focused Galaxy S22 validation on pushes. Kernel prelink and APK builds are manual opt-ins.
 name: Exynos 2200 port validation
 on:
   push:
     branches: [port/exynos2200-s22]
   workflow_dispatch:
+    inputs:
+      prelink:
+        description: Build hosted XNU and prelink with pinned 24B156 firmware inputs
+        type: boolean
+        default: false
+      apk:
+        description: Build the OneOS debug APK
+        type: boolean
+        default: false
 permissions:
   contents: read
   packages: read
@@ -13,6 +21,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   validate-build:
+    if: github.ref == 'refs/heads/port/exynos2200-s22'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -23,18 +32,115 @@ jobs:
         run: |
           cargo fmt --manifest-path runtime/Cargo.toml --all -- --check
           cargo fmt --manifest-path tools/oneios-tool/Cargo.toml --all -- --check
-      - name: Rust runtime and phone identity tests
+      - name: Prepare firmware-free host report
         run: |
           set -euo pipefail
-          cargo test --locked --manifest-path runtime/Cargo.toml --workspace
-          cargo test --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-phone host
+          report=out/exynos2200/host-validation
+          mkdir -p "$report"
+          printf 'commit=%s\nvalidation=host-only\nphysical_device_tests=not_run\n' "$GITHUB_SHA" > "$report/scope.txt"
+          rustc --version | tee -a "$report/scope.txt"
+      - name: Fetch AMDGPU layout test dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libdrm-dev
+          scripts/setup/get-references.sh mesa-droidvm
+          git -C external/mesa-droidvm rev-parse HEAD >> out/exynos2200/host-validation/scope.txt
+      - name: Rust runtime, AMDGPU layout and phone identity tests
+        run: |
+          set -euo pipefail
+          report=out/exynos2200/host-validation
+          cargo test --locked --manifest-path runtime/Cargo.toml --workspace 2>&1 | tee "$report/runtime-tests.log"
+          cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost --lib the_layout_is_the_headers -- --nocapture \
+            2>&1 | tee "$report/amdgpu-layout.log"
+          grep -q '^test result: ok. 1 passed' "$report/amdgpu-layout.log"
+          if grep -Fq 'amdgpu layout: skipped' "$report/amdgpu-layout.log"; then
+            echo '::error::The AMDGPU layout comparison did not run'
+            exit 1
+          fi
+          cargo test --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-phone host \
+            2>&1 | tee "$report/phone-host-tests.log"
       - name: Exynos identity preflight and registry validation
         run: |
           set -euo pipefail
-          sh scripts/port/test-verify-host.sh
+          sh scripts/port/test-verify-host.sh 2>&1 | tee out/exynos2200/host-validation/identity-preflight.log
           sh -n scripts/port/diagnose-exynos2200.sh
-          python3 -m json.tool devices.json >/dev/null
+          jq -e 'type == "object"' devices.json >/dev/null
           git diff --check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: oneios-exynos2200-host-validation
+          path: out/exynos2200/host-validation/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Set up Android ARM64 Rust toolchain
+        run: |
+          set -euo pipefail
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" 'ndk;28.2.13676358'
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android aarch64-unknown-none
+      - name: Build and verify Android ARM64 runtime binaries
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$ndk/aarch64-linux-android30-clang"
+          export CC_aarch64_linux_android="$ndk/aarch64-linux-android30-clang"
+          export AR_aarch64_linux_android="$ndk/llvm-ar"
+          export NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$GITHUB_WORKSPACE/runtime/ndk-cc"
+
+          CARGO_TARGET_DIR=runtime/target/android-static cargo build --locked --release \
+            --manifest-path runtime/Cargo.toml --target aarch64-linux-android \
+            --config 'target.aarch64-linux-android.rustflags=["-C","target-feature=+crt-static"]' \
+            -p xnuhost --bin xnuhost --bin gpuctl
+          CARGO_TARGET_DIR=tools/oneios-tool/target cargo build --locked --release \
+            --manifest-path tools/oneios-tool/Cargo.toml --target aarch64-linux-android -p oneios-tool
+
+          out=out/exynos2200/runtime-stage
+          mkdir -p "$out/bin"
+          for name in xnuhost gpuctl; do
+            "$ndk/llvm-strip" --strip-all -o "$out/bin/$name" "runtime/target/android-static/aarch64-linux-android/release/$name"
+            program=$("$ndk/llvm-readelf" -l "$out/bin/$name")
+            dynamic=$("$ndk/llvm-readelf" -d "$out/bin/$name")
+            printf '%s\n' "$program" "$dynamic"
+            [[ "$program" != *'Requesting program interpreter'* && "$dynamic" != *'(NEEDED)'* ]] || {
+              echo "$name is not statically linked" >&2
+              exit 1
+            }
+          done
+          "$ndk/llvm-strip" --strip-all -o "$out/bin/oneios-tool" tools/oneios-tool/target/aarch64-linux-android/release/oneios-tool
+          for name in xnuhost gpuctl oneios-tool; do
+            chmod 0755 "$out/bin/$name"
+            header=$("$ndk/llvm-readelf" -h "$out/bin/$name")
+            printf '%s\n' "$header"
+            [[ "$header" == *'Machine: '*AArch64* ]] || { echo "$name is not an AArch64 ELF" >&2; exit 1; }
+          done
+          tool_program=$("$ndk/llvm-readelf" -l "$out/bin/oneios-tool")
+          printf '%s\n' "$tool_program"
+          [[ "$tool_program" == *'/system/bin/linker64'* ]] || { echo 'oneios-tool does not use Android linker64' >&2; exit 1; }
+          (cd "$out/bin" && sha256sum xnuhost gpuctl oneios-tool > SHA256SUMS)
+          cargo run --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool -- \
+            package manifest "$out" 0.1.0 "$GITHUB_SHA" 0 "$(cat runtime/package/min-oneos-fork)" 0
+          cat "$out/bin/SHA256SUMS"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oneios-exynos2200-android-arm64-runtime
+          path: out/exynos2200/runtime-stage/
+          if-no-files-found: error
+          retention-days: 14
+
+  kernel-prelink:
+    if: github.ref == 'refs/heads/port/exynos2200-s22' && inputs.prelink
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore executable bits
+        run: git grep -zIl -e '^#!' | xargs -0 -r chmod +x
       - name: Install Linux hosted XNU build dependencies
         run: |
           set -euo pipefail
@@ -210,51 +316,14 @@ jobs:
             out/exynos2200/xnu-logs/
           if-no-files-found: warn
           retention-days: 14
-      - name: Set up Android ARM64 Rust toolchain
-        run: |
-          set -euo pipefail
-          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)
-          test -x "$sdkmanager"
-          yes | "$sdkmanager" --licenses >/dev/null || true
-          "$sdkmanager" 'ndk;28.2.13676358'
-          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-          rustup target add aarch64-linux-android aarch64-unknown-none
-      - name: Build and verify Android ARM64 runtime binaries
-        run: |
-          set -euo pipefail
-          ndk="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          test -x "$ndk/aarch64-linux-android30-clang"
-          export CC_aarch64_linux_android="$ndk/aarch64-linux-android30-clang"
-          export AR_aarch64_linux_android="$ndk/llvm-ar"
-          export NDK="$ANDROID_HOME/ndk/28.2.13676358"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$GITHUB_WORKSPACE/runtime/ndk-cc"
-
-          CARGO_TARGET_DIR=runtime/target/android-static cargo build --locked --release \
-            --manifest-path runtime/Cargo.toml --target aarch64-linux-android \
-            --config 'target.aarch64-linux-android.rustflags=["-C","target-feature=+crt-static"]' \
-            -p xnuhost --bin xnuhost
-          CARGO_TARGET_DIR=tools/oneios-tool/target cargo build --locked --release \
-            --manifest-path tools/oneios-tool/Cargo.toml --target aarch64-linux-android -p oneios-tool
-
-          out=out/exynos2200/runtime-stage
-          mkdir -p "$out/bin"
-          "$ndk/llvm-strip" --strip-all -o "$out/bin/xnuhost" runtime/target/android-static/aarch64-linux-android/release/xnuhost
-          "$ndk/llvm-strip" --strip-all -o "$out/bin/oneios-tool" tools/oneios-tool/target/aarch64-linux-android/release/oneios-tool
-          chmod 0755 "$out/bin/xnuhost" "$out/bin/oneios-tool"
-          xnuhost_header=$("$ndk/llvm-readelf" -h "$out/bin/xnuhost")
-          tool_header=$("$ndk/llvm-readelf" -h "$out/bin/oneios-tool")
-          xnuhost_program=$("$ndk/llvm-readelf" -l "$out/bin/xnuhost")
-          xnuhost_dynamic=$("$ndk/llvm-readelf" -d "$out/bin/xnuhost" 2>&1 || true)
-          tool_program=$("$ndk/llvm-readelf" -l "$out/bin/oneios-tool")
-          printf '%s\n' "$xnuhost_header" "$tool_header" "$xnuhost_program" "$xnuhost_dynamic" "$tool_program"
-          [[ "$xnuhost_header" == *'Machine: '*AArch64* ]] || { echo 'xnuhost is not an AArch64 ELF' >&2; exit 1; }
-          [[ "$tool_header" == *'Machine: '*AArch64* ]] || { echo 'oneios-tool is not an AArch64 ELF' >&2; exit 1; }
-          [[ "$xnuhost_program" != *'Requesting program interpreter'* && "$xnuhost_dynamic" != *'(NEEDED)'* ]] || { echo 'xnuhost is not statically linked' >&2; exit 1; }
-          [[ "$tool_program" == *'/system/bin/linker64'* ]] || { echo 'oneios-tool does not use Android linker64' >&2; exit 1; }
-          (cd "$out/bin" && sha256sum xnuhost oneios-tool > SHA256SUMS)
-          cargo run --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool -- \
-            package manifest "$out" 0.1.0 "$GITHUB_SHA" 0 "$(cat runtime/package/min-oneos-fork)" 0
-          cat "$out/bin/SHA256SUMS"
+  debug-apk:
+    if: github.ref == 'refs/heads/port/exynos2200-s22' && inputs.apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore executable bits
+        run: git grep -zIl -e '^#!' | xargs -0 -r chmod +x
       - name: Checkout the OneOS app submodule at its configured branch
         run: git submodule update --init --remote app
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -304,12 +373,5 @@ jobs:
           path: |
             out/exynos2200/*.apk
             out/exynos2200/*.sha256
-          if-no-files-found: warn
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: oneios-exynos2200-android-arm64-runtime
-          path: out/exynos2200/runtime-stage/
           if-no-files-found: warn
           retention-days: 14

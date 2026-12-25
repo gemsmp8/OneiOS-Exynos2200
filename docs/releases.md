@@ -974,6 +974,14 @@ oneios-tool build package 0.1.7-dev                  # -> out/release/oneios-run
 
 ## CI and releases
 
+On `port/exynos2200-s22`, the [Exynos 2200 port validation](https://github.com/gemsmp8/OneiOS-Exynos2200/actions/workflows/exynos2200-port.yml)
+workflow tests the Rust runtime, AMDGPU structure layouts against the pinned Mesa and libdrm headers, and Galaxy S22
+host identity. The `oneios-exynos2200-host-validation` artifact records the revision and logs from these host checks.
+The `oneios-exynos2200-android-arm64-runtime` artifact contains the Android ARM64 `xnuhost`, `gpuctl`, and
+`oneios-tool` binaries with a manifest and SHA-256 checksums. These jobs run without firmware inputs or phone
+access. Firmware-based kernel prelink and the OneOS debug APK each require enabling their corresponding input
+(`prelink` or `apk`) in a manual dispatch on that branch.
+
 The "build and release" workflow, `.github/workflows/release.yml`, builds the runtime and app. It calls
 `.github/workflows/metal-plugin.yml` for the native Reims guest. Manual runs of that workflow still build
 the hosted Metal plug-in for a selected target.
