@@ -459,7 +459,7 @@ static TABLE: [HostDevice; 22] = [
         models: &["SM-S901B"],
         devices: &["r0s"],
         socs: &["s5e9925"],
-        platforms: &["s5e9925"],
+        platforms: &["s5e9925", "universal9925"],
         config: &["gpu=2d", "session-mode=hosted", "panel-fallback=1080x2340@120", "hw-backend-fallback=1"],
         env: NONE,
         takeover: false,

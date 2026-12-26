@@ -44,6 +44,7 @@ mod addon;
 mod fences;
 pub mod selftest;
 pub mod sgpu;
+pub mod provenance;
 pub mod uapi;
 
 pub use addon::{bundle_targets, gl_in_addon, kernel_knows_gl, plugin_in_addon, Plugin, GL_PLUGIN, PLUGIN};
@@ -306,10 +307,12 @@ pub fn probe(dev: &dyn Dev, fd: RawFd) -> Result<Probe, String> {
     le::put_u64(&mut c, cap::SIZE_LOCAL, d.pte_fragment_size as u64); // libdrm's amdgpu_query_buffer_size_alignment
     le::put_u64(&mut c, cap::SIZE_REMOTE, d.gart_page_size as u64);
     // libdrm names the GPU from its amdgpu.ids table, which this host does not have: the driver's own name.
-    let marketing = if driver == "sgpu" || d.family == AMDGPU_FAMILY_XCLIPSE {
-        if d.device_id == 0x73a0 {
-            "Samsung Xclipse 540 (73a0)".to_owned()
-        } else if driver == "sgpu" {
+    let marketing = if d.device_id == 0x73a0 && d.family == AMDGPU_FAMILY_VANGOGH_LITE {
+        "Samsung Xclipse 920 (Vangogh Lite, 73a0)".to_owned()
+    } else if d.device_id == 0x73a0 && d.family == AMDGPU_FAMILY_XCLIPSE {
+        "Samsung Xclipse 540 (73a0)".to_owned()
+    } else if driver == "sgpu" || d.family == AMDGPU_FAMILY_XCLIPSE {
+        if driver == "sgpu" {
             "Samsung Xclipse".to_owned()
         } else {
             format!("Samsung Xclipse ({:04x})", d.device_id)

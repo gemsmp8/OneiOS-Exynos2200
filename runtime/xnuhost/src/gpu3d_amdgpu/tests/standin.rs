@@ -14,6 +14,7 @@ use super::super::Dev;
 use crate::gpu3d::{Chunk, Entry, Errno};
 
 pub const NODE: &str = "/stand-in/dri/renderD128";
+const DRM_IOCTL_GET_CAP: u32 = xh_core::ioctl::iowr(b'd', 0x0c, 16);
 
 /// How guest pages become dma-bufs: one memfd per segment (a blob of several chunks from a few pages), or
 /// /dev/udmabuf as on the phone.
@@ -72,11 +73,15 @@ pub struct State {
 
 pub struct Stand {
     pub driver: &'static str,
+    pub version: [i32; 3],
     pub chunks: Chunks,
     pub dev_info: InfoDevice,
     pub gb_addr_config: u32,
     pub gfx_ver: (u32, u32),
+    pub hw_ip: InfoHwIp,
     pub rings: Vec<(u32, u32)>,
+    pub memory: InfoVramGtt,
+    pub usage: [u64; 3], // VRAM, GTT, visible VRAM
     st: Mutex<State>,
     /// the stand-in's descriptors (one per open), closed when the renderer drops theirs: tracked by a dup each
     held: Mutex<HashMap<RawFd, OwnedFd>>,
@@ -152,11 +157,15 @@ impl Stand {
     pub fn new(driver: &'static str, chunks: Chunks) -> Arc<Stand> {
         Arc::new(Stand {
             driver,
+            version: [3, 49, 0],
             chunks,
             dev_info: device(),
             gb_addr_config: GB_ADDR_CONFIG,
             gfx_ver: (11, 0),
+            hw_ip: InfoHwIp::default(),
             rings: RINGS.to_vec(),
+            memory: InfoVramGtt { vram_size: 512 << 20, vram_cpu_accessible_size: 512 << 20, gtt_size: 4 << 30 },
+            usage: [1 << 20; 3],
             st: Mutex::new(State::default()),
             held: Mutex::new(HashMap::new()),
         })
@@ -165,11 +174,55 @@ impl Stand {
     pub fn new_a56(chunks: Chunks) -> Arc<Stand> {
         Arc::new(Stand {
             driver: "amdgpu",
+            version: [3, 49, 0],
             chunks,
             dev_info: a56_device(),
             gb_addr_config: A56_GB_ADDR_CONFIG,
             gfx_ver: (11, 0),
+            hw_ip: InfoHwIp::default(),
             rings: A56_RINGS.to_vec(),
+            memory: InfoVramGtt { vram_size: 512 << 20, vram_cpu_accessible_size: 512 << 20, gtt_size: 4 << 30 },
+            usage: [1 << 20; 3],
+            st: Mutex::new(State::default()),
+            held: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// Query-only fixture using the owner-reported Galaxy S22 Xclipse 920 values. Memory values are test sentinels,
+    /// not measurements from the phone.
+    pub fn new_s22() -> Arc<Stand> {
+        Arc::new(Stand {
+            driver: "amdgpu",
+            version: [3, 40, 0],
+            chunks: Chunks::PerSegment,
+            dev_info: InfoDevice {
+                device_id: 0x73a0,
+                family: AMDGPU_FAMILY_VANGOGH_LITE,
+                chip_rev: 0x600201,
+                external_rev: 0x80,
+                cu_active_number: 6,
+                virtual_address_offset: 0x0800_0000,
+                virtual_address_max: 0x0000_8000_0000_0000,
+                high_va_offset: 0xffff_8000_0000_0000,
+                high_va_max: 0xffff_ffff_f800_0000,
+                virtual_address_alignment: 4096,
+                gart_page_size: 4096,
+                ..Default::default()
+            },
+            gb_addr_config: 0x142,
+            gfx_ver: (10, 0),
+            hw_ip: InfoHwIp {
+                hw_ip_version_major: 10,
+                hw_ip_version_minor: 0,
+                capabilities_flags: 0,
+                ib_start_alignment: 32,
+                ib_size_alignment: 32,
+                available_rings: 0xf,
+                ip_discovery_version: 0,
+            },
+            rings: vec![(0, 0xf), (1, 0x7)],
+            memory: InfoVramGtt { vram_size: 101, vram_cpu_accessible_size: 102, gtt_size: 103 },
+            usage: [201, 202, 203],
             st: Mutex::new(State::default()),
             held: Mutex::new(HashMap::new()),
         })
@@ -297,12 +350,22 @@ impl Dev for Stand {
             match request {
                 DRM_IOCTL_VERSION => {
                     let v = at::<DrmVersion>(arg);
-                    (v.version_major, v.version_minor, v.version_patchlevel) = (3, 49, 0);
+                    (v.version_major, v.version_minor, v.version_patchlevel) =
+                        (self.version[0], self.version[1], self.version[2]);
                     let n = self.driver.len().min(v.name_len);
                     if !v.name.is_null() {
                         std::ptr::copy_nonoverlapping(self.driver.as_ptr(), v.name, n);
                     }
                     v.name_len = self.driver.len();
+                    Ok(())
+                }
+                DRM_IOCTL_GET_CAP => {
+                    let words = std::slice::from_raw_parts_mut(arg.cast::<u64>(), 2);
+                    words[1] = match words[0] {
+                        0x5 => 0x3, // DRM_CAP_PRIME: import + export
+                        0x13 => 0x1, // DRM_CAP_SYNCOBJ
+                        _ => 0,
+                    };
                     Ok(())
                 }
                 DRM_IOCTL_AMDGPU_INFO => {
@@ -324,7 +387,7 @@ impl Dev for Stand {
                                     hw_ip_version_major: self.gfx_ver.0,
                                     hw_ip_version_minor: self.gfx_ver.1,
                                     available_rings: mask,
-                                    ..Default::default()
+                                    ..self.hw_ip
                                 };
                                 put(&as_bytes((&h as *const InfoHwIp).cast(), std::mem::size_of::<InfoHwIp>()));
                                 Ok(())
@@ -336,16 +399,20 @@ impl Dev for Stand {
                             Ok(())
                         }
                         AMDGPU_INFO_VRAM_GTT => {
-                            let v = InfoVramGtt {
-                                vram_size: 512 << 20,
-                                vram_cpu_accessible_size: 512 << 20,
-                                gtt_size: 4 << 30,
-                            };
+                            let v = self.memory;
                             put(&as_bytes((&v as *const InfoVramGtt).cast(), 24));
                             Ok(())
                         }
-                        AMDGPU_INFO_VRAM_USAGE | AMDGPU_INFO_VIS_VRAM_USAGE | AMDGPU_INFO_GTT_USAGE => {
-                            put(&(1u64 << 20).to_le_bytes());
+                        AMDGPU_INFO_VRAM_USAGE => {
+                            put(&self.usage[0].to_le_bytes());
+                            Ok(())
+                        }
+                        AMDGPU_INFO_GTT_USAGE => {
+                            put(&self.usage[1].to_le_bytes());
+                            Ok(())
+                        }
+                        AMDGPU_INFO_VIS_VRAM_USAGE => {
+                            put(&self.usage[2].to_le_bytes());
                             Ok(())
                         }
                         _ => einval,

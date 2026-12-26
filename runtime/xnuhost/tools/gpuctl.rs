@@ -15,6 +15,8 @@
 //!   gpuctl            all of them, in this order; `routes` only reports there (its failures are not the run's)
 //!   gpuctl sgpu-info NODE
 //!                     query-only DRM compatibility report for the Galaxy S22 Exynos
+//!   gpuctl sgpu-provenance
+//!                     read-only loaded SGPU/module metadata and DMA-heap inventory; no allocation or import
 //!   gpuctl amdgpu [NODE] [--heap]
 //!                     the Galaxy A56's path (an amdgpu render node, default /dev/dri/renderD128; not in the run of
 //!                     all): xnuhost's start-time self-test (gpu3d_amdgpu/selftest.rs), the fork's raw steps (a udmabuf
@@ -1435,6 +1437,16 @@ fn main() {
             }
         }
     }
+    if what == "sgpu-provenance" {
+        if args.len() != 2 {
+            eprintln!("usage: gpuctl sgpu-provenance");
+            std::process::exit(2);
+        }
+        for line in xnuhost::gpu3d_amdgpu::provenance::report() {
+            println!("{line}");
+        }
+        std::process::exit(0);
+    }
     if what == "amdgpu" {
         std::process::exit(amdgpu(&args[2..]));
     }
@@ -1446,7 +1458,7 @@ fn main() {
     }
     let all = what == "all";
     if !all && !["nodes", "routes", "probe", "submit", "large"].contains(&what) {
-        eprintln!("usage: gpuctl [nodes|routes|probe|submit|large] [-v]\n       gpuctl amdgpu [NODE] [--heap] [-v]\n       gpuctl sgpu-info NODE\n       gpuctl import-only [NODE]\n       gpuctl addon FILE [BUILD]");
+        eprintln!("usage: gpuctl [nodes|routes|probe|submit|large] [-v]\n       gpuctl amdgpu [NODE] [--heap] [-v]\n       gpuctl sgpu-info NODE\n       gpuctl sgpu-provenance\n       gpuctl import-only [NODE]\n       gpuctl addon FILE [BUILD]");
         std::process::exit(2);
     }
     // The whole run is KGSL's. Without /dev/kgsl-3d0 every step after `nodes` fails on the same missing node, so the

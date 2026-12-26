@@ -363,6 +363,8 @@ pub const AMDGPU_INFO_VIS_VRAM_USAGE: u32 = 0x17;
 pub const AMDGPU_INFO_MEMORY: u32 = 0x19;
 pub const AMDGPU_FAMILY_AI: u32 = 141;
 pub const AMDGPU_FAMILY_CI: u32 = 120;
+/// Samsung S22 Exynos 2200 uses the Vangogh Lite family (MGFX0, observed family 144).
+pub const AMDGPU_FAMILY_VANGOGH_LITE: u32 = 144;
 /// Samsung Exynos Xclipse family reported by SM-A566E (s5e8855, Xclipse 540).
 pub const AMDGPU_FAMILY_XCLIPSE: u32 = 147;
 /// libdrm's amdgpu.h and amdgpu_internal.h

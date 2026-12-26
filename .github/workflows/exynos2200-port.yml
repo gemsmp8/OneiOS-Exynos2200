@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   validate-build:
-    if: github.ref == 'refs/heads/port/exynos2200-s22' && !inputs.gpuctl_only
+    if: github.ref == 'refs/heads/port/exynos2200-s22' && !inputs.gpuctl_only && !contains(github.event.head_commit.message, '[s22-gpuctl-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -455,6 +455,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Run S22 read-only profile and memory query host tests
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --component rustfmt --no-self-update
+          rustup default stable
+          cargo fmt --manifest-path runtime/Cargo.toml --all -- --check
+          cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost --lib \
+            galaxy_s22_vangogh_lite_query_profile_and_memory_report
+          cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost --lib \
+            universal9925_is_an_accepted_s22_platform_identity
+          cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost --lib \
+            parses_gnu_build_id_note
+
       - name: Set up Android ARM64 Rust toolchain
         run: |
           set -euo pipefail
@@ -484,21 +497,24 @@ jobs:
       - name: Verify executable architecture and write checksum
         run: |
           set -euo pipefail
-          mkdir -p out/gpuctl-android-arm64
-          cp runtime/target/aarch64-linux-android/release/gpuctl out/gpuctl-android-arm64/gpuctl
-          chmod 0755 out/gpuctl-android-arm64/gpuctl
-          file out/gpuctl-android-arm64/gpuctl | tee out/gpuctl-android-arm64/BUILD-INFO.txt
-          readelf -h out/gpuctl-android-arm64/gpuctl | grep -E 'Class:|Machine:' | tee -a out/gpuctl-android-arm64/BUILD-INFO.txt
-          grep -q 'ELF 64-bit' out/gpuctl-android-arm64/BUILD-INFO.txt
-          grep -q 'AArch64' out/gpuctl-android-arm64/BUILD-INFO.txt
-          printf 'source_commit=%s\ntarget=aarch64-linux-android\ncommand=gpuctl sgpu-info NODE\n' \
-            "$GITHUB_SHA" >> out/gpuctl-android-arm64/BUILD-INFO.txt
-          (cd out/gpuctl-android-arm64 && sha256sum gpuctl > gpuctl.sha256)
-          cat out/gpuctl-android-arm64/gpuctl.sha256
+          mkdir -p out/s22-gpu-diagnostic
+          cp runtime/target/aarch64-linux-android/release/gpuctl out/s22-gpu-diagnostic/gpuctl
+          cp docs/s22-sgpu-compatibility-report.md out/s22-gpu-diagnostic/S22-SGPU-COMPATIBILITY-REPORT.md
+          chmod 0755 out/s22-gpu-diagnostic/gpuctl
+          file out/s22-gpu-diagnostic/gpuctl | tee out/s22-gpu-diagnostic/BUILD-INFO.txt
+          readelf -h out/s22-gpu-diagnostic/gpuctl | grep -E 'Class:|Machine:' | tee -a out/s22-gpu-diagnostic/BUILD-INFO.txt
+          grep -q 'ELF 64-bit' out/s22-gpu-diagnostic/BUILD-INFO.txt
+          grep -q 'AArch64' out/s22-gpu-diagnostic/BUILD-INFO.txt
+          printf 'source_commit=%s\ntarget=aarch64-linux-android\ncommands=gpuctl sgpu-info NODE; gpuctl sgpu-provenance\n' \
+            "$GITHUB_SHA" >> out/s22-gpu-diagnostic/BUILD-INFO.txt
+          printf 'safety=no DMA-BUF allocation/import, GPU mapping, context creation or submission\n' \
+            >> out/s22-gpu-diagnostic/BUILD-INFO.txt
+          (cd out/s22-gpu-diagnostic && sha256sum gpuctl BUILD-INFO.txt S22-SGPU-COMPATIBILITY-REPORT.md > SHA256SUMS)
+          cat out/s22-gpu-diagnostic/SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gpuctl-android-arm64
-          path: out/gpuctl-android-arm64/
+          name: gpuctl-s22-query-diagnostic-arm64
+          path: out/s22-gpu-diagnostic/
           if-no-files-found: error
           retention-days: 30

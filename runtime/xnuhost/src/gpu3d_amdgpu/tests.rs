@@ -1384,6 +1384,60 @@ fn galaxy_a56_xclipse_540_probe_capset_memory_fallback_and_selftest() {
     assert!(said("device 0x73a0"));
 }
 
+/// The S22 regression fixture covers only the observed read-only UAPI values. No context or GPU work is created.
+#[test]
+fn galaxy_s22_vangogh_lite_query_profile_and_memory_report() {
+    let stand = Stand::new_s22();
+    let fd = stand.open(NODE).unwrap();
+    let mut lines = Vec::new();
+    sgpu::query(&*stand, fd.as_raw_fd(), &mut lines).unwrap();
+    assert!(sgpu::matches_hardware_profile(&stand.dev_info, &stand.hw_ip));
+    assert_eq!(stand.version, [3, 40, 0]);
+    assert_eq!(stand.dev_info.device_id, 0x73a0);
+    assert_eq!(stand.dev_info.family, 144);
+    assert_eq!(stand.dev_info.chip_rev, 0x600201);
+    assert_eq!(stand.dev_info.external_rev, 0x80);
+    assert_eq!(stand.dev_info.cu_active_number, 6);
+    assert_eq!(stand.dev_info.virtual_address_offset, 0x0800_0000);
+    assert_eq!(stand.dev_info.virtual_address_max, 0x0000_8000_0000_0000);
+    assert_eq!(stand.dev_info.high_va_offset, 0xffff_8000_0000_0000);
+    assert_eq!(stand.dev_info.high_va_max, 0xffff_ffff_f800_0000);
+    assert_eq!(stand.dev_info.virtual_address_alignment, 4096);
+    assert_eq!(stand.dev_info.gart_page_size, 4096);
+    assert_eq!(stand.hw_ip.hw_ip_version_major, 10);
+    assert_eq!(stand.hw_ip.hw_ip_version_minor, 0);
+    assert_eq!(stand.hw_ip.ip_discovery_version, 0);
+    assert_eq!(stand.hw_ip.available_rings, 0xf);
+    assert_eq!(stand.hw_ip.capabilities_flags, 0);
+    assert_eq!(stand.hw_ip.ib_start_alignment, 32);
+    assert_eq!(stand.hw_ip.ib_size_alignment, 32);
+    let p = probe(&*stand, fd.as_raw_fd()).unwrap();
+    assert_eq!(p.gb_addr_config, 0x142);
+    assert_eq!(p.rings, vec![(0, 4), (1, 3)]);
+    assert_eq!(p.marketing, "Samsung Xclipse 920 (Vangogh Lite, 73a0)");
+    let m = sgpu::memory_queries(&*stand, fd.as_raw_fd()).unwrap();
+    assert_eq!(m, sgpu::MemoryQueries {
+        vram_size: 101,
+        visible_vram_size: 102,
+        gtt_size: 103,
+        vram_usage: 201,
+        gtt_usage: 202,
+        visible_vram_usage: 203,
+    });
+    assert!(lines.iter().any(|l| l.contains("DRM capability PRIME: 0x3")));
+    assert!(lines.iter().any(|l| l.contains("DRM capability SYNCOBJ: 0x1")));
+    assert!(lines.iter().any(|l| l.contains("Galaxy S22 Xclipse 920 / universal9925")));
+    assert!(lines.iter().any(|l| l.contains("Preflight: BLOCKED DMA-BUF import")));
+    assert!(lines.iter().any(|l| l.contains("Preflight: NOT RUN GPU VA mapping")));
+    assert!(lines.iter().any(|l| l.contains("gpu=2d and takeover=false")));
+    let calls = stand.st().calls.clone();
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|request| matches!(
+        *request,
+        DRM_IOCTL_VERSION | DRM_IOCTL_GET_CAP | DRM_IOCTL_AMDGPU_INFO
+    )));
+}
+
 #[test]
 fn execution_gate_refuses_before_open_or_ioctl() {
     struct Blocked;

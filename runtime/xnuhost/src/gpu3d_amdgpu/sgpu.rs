@@ -13,10 +13,45 @@ pub const BLOCKED: &str =
     "Xclipse 920 3D is blocked pending installed SGPU/system-heap PRIME provenance and UAPI validation";
 const PLATFORM_DEVICE: &str = "16e00000.sgpu";
 
+/// Query-verified Galaxy S22 Xclipse 920 identity. `platform` is the Samsung platform label; it is not
+/// `DRM_IOCTL_VERSION`'s driver name and does not imply that the guest renderer is qualified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HardwareProfile {
+    pub platform: &'static str,
+    pub device_id: u32,
+    pub family: u32,
+    pub chip_rev: u32,
+    pub external_rev: u32,
+    pub gfx_major: u32,
+    pub gfx_minor: u32,
+}
+
+pub const S22_VANGOGH_LITE: HardwareProfile = HardwareProfile {
+    platform: "universal9925",
+    device_id: 0x73a0,
+    family: AMDGPU_FAMILY_VANGOGH_LITE,
+    chip_rev: 0x600201,
+    external_rev: 0x80,
+    gfx_major: 10,
+    gfx_minor: 0,
+};
+
+pub(super) fn matches_hardware_profile(device: &InfoDevice, gfx: &InfoHwIp) -> bool {
+    device.device_id == S22_VANGOGH_LITE.device_id
+        && device.family == S22_VANGOGH_LITE.family
+        && device.chip_rev == S22_VANGOGH_LITE.chip_rev
+        && device.external_rev == S22_VANGOGH_LITE.external_rev
+        && gfx.hw_ip_version_major == S22_VANGOGH_LITE.gfx_major
+        && gfx.hw_ip_version_minor == S22_VANGOGH_LITE.gfx_minor
+        && gfx.ip_discovery_version == 0
+}
+
 fn matches_profile(f: &HostFacts) -> bool {
     f.model.eq_ignore_ascii_case("SM-S901B")
         && f.device.eq_ignore_ascii_case("r0s")
-        && [f.soc_model.as_str(), f.platform.as_str()].iter().any(|s| s.eq_ignore_ascii_case("s5e9925"))
+        && (f.soc_model.eq_ignore_ascii_case("s5e9925")
+            || f.platform.eq_ignore_ascii_case("s5e9925")
+            || f.platform.eq_ignore_ascii_case(S22_VANGOGH_LITE.platform))
 }
 
 /// Protect the host even when Android properties are incomplete or a different profile was explicitly selected.
@@ -27,6 +62,7 @@ pub fn execution_blocked() -> bool {
                 || f.device.eq_ignore_ascii_case("r0s")
                 || f.soc_model.eq_ignore_ascii_case("s5e9925")
                 || f.platform.eq_ignore_ascii_case("s5e9925")
+                || f.platform.eq_ignore_ascii_case(S22_VANGOGH_LITE.platform)
         })
 }
 
@@ -41,7 +77,37 @@ const DRM_CAP_PRIME: u64 = 0x5;
 const DRM_PRIME_CAP_IMPORT: u64 = 1;
 const DRM_CAP_SYNCOBJ: u64 = 0x13;
 
-fn query(dev: &dyn Dev, fd: std::os::fd::RawFd, report: &mut impl FnMut(String)) -> Result<(), String> {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemoryQueries {
+    pub vram_size: u64,
+    pub visible_vram_size: u64,
+    pub gtt_size: u64,
+    pub vram_usage: u64,
+    pub gtt_usage: u64,
+    pub visible_vram_usage: u64,
+}
+
+/// Read-only memory-capacity and usage queries. This reports driver answers only; it does not allocate memory.
+pub(super) fn memory_queries(dev: &dyn Dev, fd: std::os::fd::RawFd) -> Result<MemoryQueries, String> {
+    let mut sizes = InfoVramGtt::default();
+    info(dev, fd, AMDGPU_INFO_VRAM_GTT, [0; 4], &mut sizes)
+        .map_err(|e| format!("AMDGPU_INFO_VRAM_GTT: {e}"))?;
+    let read_u64 = |query, name| {
+        let mut value = 0u64;
+        info(dev, fd, query, [0; 4], &mut value).map_err(|e| format!("{name}: {e}"))?;
+        Ok::<u64, String>(value)
+    };
+    Ok(MemoryQueries {
+        vram_size: sizes.vram_size,
+        visible_vram_size: sizes.vram_cpu_accessible_size,
+        gtt_size: sizes.gtt_size,
+        vram_usage: read_u64(AMDGPU_INFO_VRAM_USAGE, "AMDGPU_INFO_VRAM_USAGE")?,
+        gtt_usage: read_u64(AMDGPU_INFO_GTT_USAGE, "AMDGPU_INFO_GTT_USAGE")?,
+        visible_vram_usage: read_u64(AMDGPU_INFO_VIS_VRAM_USAGE, "AMDGPU_INFO_VIS_VRAM_USAGE")?,
+    })
+}
+
+pub(super) fn query(dev: &dyn Dev, fd: std::os::fd::RawFd, report: &mut impl FnMut(String)) -> Result<(), String> {
     let (name, [major, minor, patch]) = driver(dev, fd).map_err(|e| format!("DRM_IOCTL_VERSION: {e}"))?;
     if name != "amdgpu" {
         return Err(format!("DRM_IOCTL_VERSION reports {name}, expected amdgpu"));
@@ -83,6 +149,36 @@ fn query(dev: &dyn Dev, fd: std::os::fd::RawFd, report: &mut impl FnMut(String))
     }
     let renderer = probe(dev, fd)?;
     report(format!("Renderer queries: GB_ADDR_CONFIG=0x{:08x} IP rings={:?}", renderer.gb_addr_config, renderer.rings));
+    if matches_hardware_profile(&device, &gfx) {
+        report(format!(
+            "Hardware profile: PASS Galaxy S22 Xclipse 920 / {} (device=0x{:04x}, family={}, rev=0x{:x}, ext_rev=0x{:x}, GFX {}.{})",
+            S22_VANGOGH_LITE.platform,
+            device.device_id,
+            device.family,
+            device.chip_rev,
+            device.external_rev,
+            gfx.hw_ip_version_major,
+            gfx.hw_ip_version_minor,
+        ));
+    } else {
+        report(format!(
+            "Hardware profile: UNVERIFIED (expected Galaxy S22 Xclipse 920 / {}, device=0x{:04x}, family={}, rev=0x{:x}, ext_rev=0x{:x}, GFX {}.{})",
+            S22_VANGOGH_LITE.platform,
+            S22_VANGOGH_LITE.device_id,
+            S22_VANGOGH_LITE.family,
+            S22_VANGOGH_LITE.chip_rev,
+            S22_VANGOGH_LITE.external_rev,
+            S22_VANGOGH_LITE.gfx_major,
+            S22_VANGOGH_LITE.gfx_minor,
+        ));
+    }
+    match memory_queries(dev, fd) {
+        Ok(m) => report(format!(
+            "Memory queries (bytes): VRAM={} visible_VRAM={} GTT={} usage: VRAM={} visible_VRAM={} GTT={}",
+            m.vram_size, m.visible_vram_size, m.gtt_size, m.vram_usage, m.visible_vram_usage, m.gtt_usage,
+        )),
+        Err(why) => report(format!("Memory queries: UNVERIFIED ({why})")),
+    }
     for (capability, name, required) in
         [(DRM_CAP_PRIME, "PRIME", DRM_PRIME_CAP_IMPORT), (DRM_CAP_SYNCOBJ, "SYNCOBJ", 1)]
     {
@@ -93,6 +189,10 @@ fn query(dev: &dyn Dev, fd: std::os::fd::RawFd, report: &mut impl FnMut(String))
             return Err(format!("DRM capability {name} is missing the required bit 0x{required:x}"));
         }
     }
+    report("Preflight: PASS read-only SGPU/AMDGPU query subset only".into());
+    report("Preflight: BLOCKED DMA-BUF import; installed SGPU module provenance and exporter callback pairing are not proven".into());
+    report("Preflight: NOT RUN GPU VA mapping, GPU contexts, command submission, fences, or cache-coherency tests".into());
+    report("Preflight: 3D execution remains blocked for S22; keep gpu=2d and takeover=false".into());
     Ok(())
 }
 
@@ -138,5 +238,49 @@ mod tests {
         assert!(!matches_profile(&HostFacts { device: "r0q".into(), ..facts.clone() }));
         assert!(!matches_profile(&HostFacts { model: "SM-S906B".into(), ..facts.clone() }));
         assert!(!matches_profile(&HostFacts { platform: "taro".into(), ..facts }));
+    }
+
+    #[test]
+    fn universal9925_is_an_accepted_s22_platform_identity() {
+        let facts = HostFacts {
+            model: "SM-S901B".into(),
+            device: "r0s".into(),
+            platform: "universal9925".into(),
+            ..Default::default()
+        };
+        assert!(matches_profile(&facts));
+    }
+
+    #[test]
+    fn s22_hardware_profile_is_vangogh_lite_not_xclipse_540() {
+        let device = InfoDevice {
+            device_id: 0x73a0,
+            family: AMDGPU_FAMILY_VANGOGH_LITE,
+            chip_rev: 0x600201,
+            external_rev: 0x80,
+            cu_active_number: 6,
+            virtual_address_offset: 0x0800_0000,
+            virtual_address_max: 0x0000_8000_0000_0000,
+            high_va_offset: 0xffff_8000_0000_0000,
+            high_va_max: 0xffff_ffff_f800_0000,
+            virtual_address_alignment: 4096,
+            gart_page_size: 4096,
+            ..Default::default()
+        };
+        let gfx = InfoHwIp {
+            hw_ip_version_major: 10,
+            hw_ip_version_minor: 0,
+            ip_discovery_version: 0,
+            capabilities_flags: 0,
+            ib_start_alignment: 32,
+            ib_size_alignment: 32,
+            available_rings: 0xf,
+        };
+        assert_eq!(S22_VANGOGH_LITE.platform, "universal9925");
+        assert_eq!(AMDGPU_FAMILY_XCLIPSE, 147);
+        assert_eq!(AMDGPU_FAMILY_VANGOGH_LITE, 144);
+        assert!(matches_hardware_profile(&device, &gfx));
+        assert!(!matches_hardware_profile(&InfoDevice { family: AMDGPU_FAMILY_XCLIPSE, ..device }, &gfx));
+        assert!(!matches_hardware_profile(&device, &InfoHwIp { hw_ip_version_major: 11, ..gfx }));
     }
 }
