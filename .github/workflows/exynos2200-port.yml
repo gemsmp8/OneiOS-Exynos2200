@@ -83,7 +83,16 @@ jobs:
           "$sdkmanager" 'ndk;28.2.13676358'
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           rustup target add aarch64-linux-android aarch64-unknown-none
-      - name: Build and verify Android ARM64 runtime binaries
+      - name: Install runtime archive tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd
+      - name: Build, package and validate the source runtime
+        env:
+          XNUHOST_2D_ONLY: '1'
+          JOBS: '2'
+          OUT_DIR: ${{ github.workspace }}/out/exynos2200/release
         run: |
           set -euo pipefail
           ndk="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -93,43 +102,88 @@ jobs:
           export NDK="$ANDROID_HOME/ndk/28.2.13676358"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$GITHUB_WORKSPACE/runtime/ndk-cc"
 
-          CARGO_TARGET_DIR=runtime/target/android-static cargo build --locked --release \
-            --manifest-path runtime/Cargo.toml --target aarch64-linux-android \
-            --config 'target.aarch64-linux-android.rustflags=["-C","target-feature=+crt-static"]' \
-            -p xnuhost --bin xnuhost --bin gpuctl
-          CARGO_TARGET_DIR=tools/oneios-tool/target cargo build --locked --release \
-            --manifest-path tools/oneios-tool/Cargo.toml --target aarch64-linux-android -p oneios-tool
+          cargo build --locked --release --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
+          tool=tools/oneios-tool/target/release/oneios-tool
+          "$tool" build package 0.1.0-ci
 
-          out=out/exynos2200/runtime-stage
-          mkdir -p "$out/bin"
-          for name in xnuhost gpuctl; do
-            "$ndk/llvm-strip" --strip-all -o "$out/bin/$name" "runtime/target/android-static/aarch64-linux-android/release/$name"
-            program=$("$ndk/llvm-readelf" -l "$out/bin/$name")
-            dynamic=$("$ndk/llvm-readelf" -d "$out/bin/$name")
-            printf '%s\n' "$program" "$dynamic"
-            [[ "$program" != *'Requesting program interpreter'* && "$dynamic" != *'(NEEDED)'* ]] || {
-              echo "$name is not statically linked" >&2
-              exit 1
-            }
-          done
-          "$ndk/llvm-strip" --strip-all -o "$out/bin/oneios-tool" tools/oneios-tool/target/aarch64-linux-android/release/oneios-tool
-          for name in xnuhost gpuctl oneios-tool; do
-            chmod 0755 "$out/bin/$name"
-            header=$("$ndk/llvm-readelf" -h "$out/bin/$name")
-            printf '%s\n' "$header"
-            [[ "$header" == *'Machine: '*AArch64* ]] || { echo "$name is not an AArch64 ELF" >&2; exit 1; }
-          done
-          tool_program=$("$ndk/llvm-readelf" -l "$out/bin/oneios-tool")
-          printf '%s\n' "$tool_program"
-          [[ "$tool_program" == *'/system/bin/linker64'* ]] || { echo 'oneios-tool does not use Android linker64' >&2; exit 1; }
-          (cd "$out/bin" && sha256sum xnuhost gpuctl oneios-tool > SHA256SUMS)
-          cargo run --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool -- \
-            package manifest "$out" 0.1.0 "$GITHUB_SHA" 0 "$(cat runtime/package/min-oneos-fork)" 0
-          cat "$out/bin/SHA256SUMS"
+          release=out/exynos2200/release
+          package="$release/oneios-runtime-0.1.0-ci-arm64.tar.zst"
+          test -s "$package"
+          (cd "$release" && sha256sum --check "$(basename "$package").sha256")
+
+          extracted="$RUNNER_TEMP/oneios-runtime"
+          mkdir -p "$extracted"
+          zstd -dc "$package" | tar -xf - -C "$extracted"
+          "$tool" package check "$extracted"
+          python3 - "$extracted" <<'PY'
+          import hashlib, json, os, pathlib, stat, sys
+          root = pathlib.Path(sys.argv[1])
+          manifest = json.loads((root / "runtime.json").read_text())
+          entries = manifest.get("files")
+          assert isinstance(entries, list) and entries, "manifest has no file records"
+          seen = set()
+          for entry in entries:
+              rel = entry["path"]
+              assert rel not in seen, f"duplicate manifest path: {rel}"
+              seen.add(rel)
+              path = root / rel
+              data = path.read_bytes()
+              assert len(data) == entry["size"], f"size mismatch: {rel}"
+              assert hashlib.sha256(data).hexdigest() == entry["sha256"], f"SHA-256 mismatch: {rel}"
+              mode = "0755" if os.stat(path).st_mode & 0o111 else "0644"
+              assert mode == entry["mode"], f"mode mismatch: {rel}"
+          actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and p.name != "runtime.json"}
+          assert seen == actual, f"manifest/file set mismatch: missing={sorted(actual-seen)}, extra={sorted(seen-actual)}"
+          PY
+          test -x "$extracted/bin/xnuhost"
+          test -x "$extracted/bin/gpuctl"
+          test -x "$extracted/bin/oneios-tool"
+          test -x "$extracted/bin/oneios-audio"
+          test -x "$extracted/bin/oneios-camera"
+          test -x "$extracted/bin/oneios-encoder"
+          test -x "$extracted/bin/oneios-drm-blit"
+
+          # A passing host package build is not a full S22 guest runtime: these
+          # payloads are deliberately omitted until exact 24B156/S22 inputs exist.
+          jq -e '.kernel == null and (.kernels | length == 0) and .metal == null and .camera == null and (.metals | length == 0) and (.cameras | length == 0)' \
+            "$extracted/runtime.json" >/dev/null
+          report="$release/COMPATIBILITY-REPORT.md"
+          {
+            echo '# Exynos 2200 runtime package compatibility report: incomplete'
+            echo
+            echo "- Source commit: \`$GITHUB_SHA\`"
+            echo '- Runtime archive: source-built Android ARM64 package; manifest and per-file hashes validated.'
+            echo '- Defaults: GPU remains 2D; takeover remains disabled; no phone or GPU submission was used.'
+            echo '- Included: source-built host runtime executables, runtime libraries/resources, catalogs, scripts, manifest and checksums.'
+            echo '- Kernel payload: missing. The package builder found no releasable \`out/kernel/current/xnu.macho\` plus build record; hosted XNU alone is not the final S22 kernel payload.'
+            echo '- Guest Metal/camera addons: missing. No validated iOS 27.2.1 / 24B156 Xclipse 920 addon is available. The Radeon addon target in the repository is iPhone10,3 / 20F66; it is not reused.'
+            echo '- GPU 3D: not enabled. No PRIME import or physical GPU submission tests were run.'
+            echo '- Historical package comparison: the uploaded old archive exceeds the executor attachment download limit, so its full inventory and source commit could not be independently extracted here.'
+            echo
+            echo '## Archive inventory'
+            echo
+            echo '```text'
+            tar --zstd -tf "$package" | LC_ALL=C sort
+            echo '```'
+          } > "$report"
+          cp "$extracted/runtime.json" "$release/runtime.json"
+          find "$extracted" -type f -printf '%P\n' | LC_ALL=C sort > "$release/COMPONENT-INVENTORY.txt"
+          (cd "$release" && sha256sum \
+            oneios-runtime-0.1.0-ci-arm64.tar.zst \
+            oneios-tool-0.1.0-ci-android-arm64 \
+            runtime.json COMPATIBILITY-REPORT.md COMPONENT-INVENTORY.txt > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: oneios-exynos2200-android-arm64-runtime
-          path: out/exynos2200/runtime-stage/
+          name: oneios-exynos2200-runtime-candidate
+          path: |
+            out/exynos2200/release/oneios-runtime-0.1.0-ci-arm64.tar.zst
+            out/exynos2200/release/oneios-runtime-0.1.0-ci-arm64.tar.zst.sha256
+            out/exynos2200/release/oneios-tool-0.1.0-ci-android-arm64
+            out/exynos2200/release/oneios-tool-0.1.0-ci-android-arm64.sha256
+            out/exynos2200/release/runtime.json
+            out/exynos2200/release/COMPATIBILITY-REPORT.md
+            out/exynos2200/release/COMPONENT-INVENTORY.txt
+            out/exynos2200/release/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
 
