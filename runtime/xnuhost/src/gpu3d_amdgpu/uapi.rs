@@ -347,6 +347,7 @@ pub const AMDGPU_VM_PAGE_READABLE: u32 = 1 << 1;
 pub const AMDGPU_VM_PAGE_EXECUTABLE: u32 = 1 << 3;
 pub const AMDGPU_VM_PAGE_PRT: u32 = 1 << 4;
 pub const AMDGPU_HW_IP_GFX: u32 = 0;
+pub const AMDGPU_HW_IP_COMPUTE: u32 = 1;
 pub const AMDGPU_HW_IP_NUM: u32 = 10;
 pub const AMDGPU_CHUNK_ID_IB: u32 = 0x01;
 pub const AMDGPU_CHUNK_ID_FENCE: u32 = 0x02;
