@@ -1432,7 +1432,9 @@ fn galaxy_s22_vangogh_lite_query_profile_and_memory_report() {
     assert!(lines.iter().any(|l| l.contains("DRM version profile: PASS observed GZD7 SGPU version 3.40.0")));
     assert!(lines.iter().any(|l| l.contains("Read-only query profile: PASS Galaxy S22 Xclipse 920 / universal9925")));
     assert!(lines.iter().any(|l| l.contains("Preflight: BLOCKED DMA-BUF import")));
-    assert!(lines.iter().any(|l| l.contains("Preflight: NOT RUN PRIME_FD_TO_HANDLE, GEM_VA, AMDGPU_CTX, AMDGPU_CS, WAIT_CS")));
+    assert!(lines
+        .iter()
+        .any(|l| l.contains("Preflight: NOT RUN PRIME_FD_TO_HANDLE, GEM_VA, AMDGPU_CTX, AMDGPU_CS, WAIT_CS")));
     assert!(lines.iter().any(|l| l.contains("no allocation or GPU work")));
     assert!(lines.iter().any(|l| l.contains("gpu=2d and takeover=false")));
     let calls = stand.st().calls.clone();
