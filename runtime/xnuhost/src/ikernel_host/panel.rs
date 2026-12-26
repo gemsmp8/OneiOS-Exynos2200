@@ -640,10 +640,7 @@ mod tests {
         let wait_for_state = |on, aod| {
             let deadline = std::time::Instant::now() + Duration::from_secs(2);
             while panel.is_on() != on || panel.is_aod() != aod {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "panel state did not reach on={on}, aod={aod}"
-                );
+                assert!(std::time::Instant::now() < deadline, "panel state did not reach on={on}, aod={aod}");
                 std::thread::sleep(Duration::from_millis(1));
             }
         };
