@@ -1390,7 +1390,7 @@ fn galaxy_s22_vangogh_lite_query_profile_and_memory_report() {
     let stand = Stand::new_s22();
     let fd = stand.open(NODE).unwrap();
     let mut lines = Vec::new();
-    sgpu::query(&*stand, fd.as_raw_fd(), &mut lines).unwrap();
+    sgpu::query(&*stand, fd.as_raw_fd(), &mut |line| lines.push(line)).unwrap();
     assert!(sgpu::matches_hardware_profile(&stand.dev_info, &stand.hw_ip));
     assert_eq!(stand.version, [3, 40, 0]);
     assert_eq!(stand.dev_info.device_id, 0x73a0);
@@ -1435,9 +1435,12 @@ fn galaxy_s22_vangogh_lite_query_profile_and_memory_report() {
     assert!(lines.iter().any(|l| l.contains("gpu=2d and takeover=false")));
     let calls = stand.st().calls.clone();
     assert!(!calls.is_empty());
-    assert!(calls
-        .iter()
-        .all(|request| matches!(*request, DRM_IOCTL_VERSION | DRM_IOCTL_GET_CAP | DRM_IOCTL_AMDGPU_INFO)));
+    assert!(calls.iter().all(|request| [
+        DRM_IOCTL_VERSION,
+        xh_core::ioctl::iowr(b'd', 0x0c, 16),
+        DRM_IOCTL_AMDGPU_INFO
+    ]
+    .contains(request)));
 }
 
 #[test]
