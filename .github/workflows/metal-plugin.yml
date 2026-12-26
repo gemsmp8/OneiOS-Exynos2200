@@ -24,12 +24,22 @@ on:
         required: false
         type: string
         default: 'iPhone18,2 24B156'
+      backend:
+        description: 'Metal bridge runtime: NativeMetal, Turnip RT, or legacy Turnip'
+        required: false
+        type: string
+        default: nativemetal
   workflow_dispatch:
     inputs:
       target:
         description: 'The guest to build for: "<product> <build>" (userland/metal/hooks/<product>-<build>.json)'
         required: true
         default: 'iPhone18,2 24B156'
+      backend:
+        description: Metal bridge runtime
+        type: choice
+        options: [nativemetal, rt, '624bab3']
+        default: nativemetal
 permissions:
   contents: read
 jobs:
@@ -140,6 +150,7 @@ jobs:
       - name: Validate the requested guest target before fetching toolchains
         env:
           ONEIOS_METAL_TARGET: ${{ inputs.target }}
+          ONEIOS_METAL_BACKEND: ${{ inputs.backend }}
         run: |
           set -euo pipefail
           target_slug=${ONEIOS_METAL_TARGET/ /-}
@@ -158,7 +169,12 @@ jobs:
           esac
           hooks="userland/metal/hooks/$target_slug.json"
           [ -s "$hooks" ] || { echo "::error::No checked-in shared-cache hooks for $ONEIOS_METAL_TARGET ($hooks)"; exit 1; }
+          case "$ONEIOS_METAL_BACKEND" in
+            nativemetal|rt|624bab3) ;;
+            *) echo "::error::Unsupported Metal backend: $ONEIOS_METAL_BACKEND"; exit 1 ;;
+          esac
           echo "Using target $ONEIOS_METAL_TARGET with $hooks"
+          echo "Bridge runtime: $ONEIOS_METAL_BACKEND. This workflow's guest GPU implementation is Adreno-only."
       - name: Xcode with the iPhoneOS SDK
         timeout-minutes: 5
         run: |
@@ -222,18 +238,17 @@ jobs:
         timeout-minutes: 120
         env:
           ONEIOS_METAL_TARGET: ${{ inputs.target }}
+          ONEIOS_METAL_BACKEND: ${{ inputs.backend }}
         run: |
           set -euo pipefail
           cargo build --release --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
-          tools/oneios-tool/target/release/oneios-tool build guest metal --build "${ONEIOS_METAL_TARGET##* }" --out out/userland 2>&1 | tee metal-build.log
-      - name: Build the capture plug-in for the same guest runtime
-        timeout-minutes: 10
+          tools/oneios-tool/target/release/oneios-tool build guest metal \
+            --build "${ONEIOS_METAL_TARGET##* }" --metal-runtime "$ONEIOS_METAL_BACKEND" --out out/userland \
+            2>&1 | tee metal-build.log
+      - name: Verify the selected Metal runtime and target-tagged addon
         env:
           ONEIOS_METAL_TARGET: ${{ inputs.target }}
-        run: tools/oneios-tool/target/release/oneios-tool build guest camera --build "${ONEIOS_METAL_TARGET##* }" --out out/userland
-      - name: Verify the target-tagged bundle and GPU addon
-        env:
-          ONEIOS_METAL_TARGET: ${{ inputs.target }}
+          ONEIOS_METAL_BACKEND: ${{ inputs.backend }}
         run: |
           set -euo pipefail
           bundle=out/userland/NativeAdrenoMetal.bundle
@@ -242,24 +257,31 @@ jobs:
           record=out/userland/NativeAdrenoMetal.build.json
           check=out/userland/NativeAdrenoMetal.check.txt
           runtime=out/userland/NativeAdrenoMetal.runtime
-          camera=out/userland/camera/H9ISP.mediacapture
-          for file in "$bundle/NativeAdrenoMetal" "$bundle/libvulkan_freedreno.dylib" "$bundle/oneios-target" "$addon" "$cdhashes" "$record" "$check" "$runtime" "$camera"; do
+          for file in "$bundle/NativeAdrenoMetal" "$bundle/oneios-target" "$addon" "$cdhashes" "$record" "$check" "$runtime"; do
             [ -s "$file" ] || { echo "::error::Required Metal build output is missing or empty: $file"; exit 1; }
           done
           [ "$(cat "$bundle/oneios-target")" = "$ONEIOS_METAL_TARGET" ] || { echo "::error::Bundle target does not match $ONEIOS_METAL_TARGET"; exit 1; }
-          [ "$(cat "$runtime")" = rt ] || { echo "::error::Metal workflow produced runtime '$(cat "$runtime")'; expected rt"; exit 1; }
+          [ "$(cat "$runtime")" = "$ONEIOS_METAL_BACKEND" ] || { echo "::error::Metal workflow produced runtime '$(cat "$runtime")'; expected $ONEIOS_METAL_BACKEND"; exit 1; }
+          if [ "$ONEIOS_METAL_BACKEND" = nativemetal ]; then
+            [ ! -e "$bundle/libvulkan_freedreno.dylib" ] || { echo '::error::NativeMetal bundle unexpectedly contains the Turnip runtime'; exit 1; }
+          else
+            test -s "$bundle/libvulkan_freedreno.dylib" || { echo '::error::Turnip selection did not produce libvulkan_freedreno.dylib'; exit 1; }
+          fi
           grep -Fq "\"target\": \"$ONEIOS_METAL_TARGET\"" "$record" || { echo "::error::Build record target does not match $ONEIOS_METAL_TARGET"; exit 1; }
           grep -Fq '"arch": "arm64e"' "$record" || { echo "::error::Build record does not identify arm64e binaries"; exit 1; }
           grep -Fq 'ios macho-check passed' "$record" || { echo "::error::Build record does not confirm the Mach-O check"; exit 1; }
+          printf 'bridge_runtime=%s\nguest_target=%s\ngpu_compatibility=Adreno-only; not Xclipse 920 compatible\nsource_commit=%s\n' \
+            "$ONEIOS_METAL_BACKEND" "$ONEIOS_METAL_TARGET" "$GITHUB_SHA" > out/userland/GPU-COMPATIBILITY.txt
           manifest=out/userland/NativeAdrenoMetal.sha256
           find "$bundle" -type f -print0 | xargs -0 shasum -a 256 > "$manifest"
-          shasum -a 256 "$addon" "$cdhashes" "$record" "$check" "$runtime" "$camera" >> "$manifest"
+          shasum -a 256 "$addon" "$cdhashes" "$record" "$check" "$runtime" out/userland/GPU-COMPATIBILITY.txt >> "$manifest"
           cat "$manifest"
           {
             echo "### Metal plug-in outputs verified"
             echo "- Target: \`$ONEIOS_METAL_TARGET\`"
-            echo "- Bridge runtime: \`$(cat "$runtime")\` (required S24 Ultra runtime)"
-            echo "- Bundle, arm64e binaries, Mach-O check, build record, capture plug-in, NGPUADD2 sidecar, and its phone-staging CDHashes are present."
+            echo "- Bridge runtime: \`$(cat "$runtime")\`"
+            echo '- GPU implementation: Adreno only; this artifact is not compatible with Xclipse 920.'
+            echo '- Bundle, arm64e Mach-O check, build record, NGPUADD2 sidecar, and phone-staging CDHashes are present.'
             echo "- SHA-256 manifest: \`out/userland/NativeAdrenoMetal.sha256\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: What was built
@@ -269,12 +291,19 @@ jobs:
           set -euo pipefail
           mkdir -p out/userland
           if [ -f metal-build.log ]; then cp metal-build.log out/userland/metal-build.log; else : > out/userland/metal-build.log; fi
-          { ls -l out/userland 2>/dev/null || true; cat out/userland/NativeAdrenoMetal.build.json 2>/dev/null || true; } | tee -a out/userland/metal-build.log
+          { du -ah out/userland 2>/dev/null | sort -h || true; cat out/userland/NativeAdrenoMetal.build.json 2>/dev/null || true; } | tee -a out/userland/metal-build.log
+          bytes=$(python3 - <<'PY'
+          from pathlib import Path
+          root = Path("out/userland")
+          print(sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) if root.exists() else 0)
+          PY
+          )
+          echo "- Artifact payload: $bytes bytes" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         timeout-minutes: 10
         with:
-          name: NativeAdrenoMetal
+          name: NativeAdrenoMetal-${{ inputs.backend }}
           if-no-files-found: error
           retention-days: 14
           path: |
@@ -284,6 +313,6 @@ jobs:
             out/userland/NativeAdrenoMetal.build.json
             out/userland/NativeAdrenoMetal.check.txt
             out/userland/NativeAdrenoMetal.runtime
-            out/userland/camera/H9ISP.mediacapture
+            out/userland/GPU-COMPATIBILITY.txt
             out/userland/NativeAdrenoMetal.sha256
             out/userland/metal-build.log
