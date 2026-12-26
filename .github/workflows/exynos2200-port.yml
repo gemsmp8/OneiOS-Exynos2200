@@ -88,6 +88,14 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends zstd
+      - name: Fetch pinned XNU matcher source and reviewed KB fixtures
+        run: |
+          set -euo pipefail
+          scripts/setup/get-references.sh XnuPrelink
+          test -d external/XnuPrelink/fixtures
+          test -s external/XnuPrelink/fixtures/fileset-23F84-symbols.json
+          test -s external/XnuPrelink/fixtures/fileset-24A446-symbols.json
+          test -s external/XnuPrelink-kb-fixtures/fixtures/fileset-26C5035r-symbols.json
       - name: Build, package and validate the source runtime
         env:
           XNUHOST_2D_ONLY: '1'
