@@ -637,13 +637,26 @@ mod tests {
         assert!(!panel.is_aod());
         panel.connect(addr);
         let (mut server, _) = l.accept().unwrap();
+        let wait_for_state = |on, aod| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while panel.is_on() != on || panel.is_aod() != aod {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "panel state did not reach on={on}, aod={aod}"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
 
         // AOD dimmed (1 Hz): stays on, does not blank or sleep TSP.
         server.write_all(&PanelMsg::Power { on: true, refresh_hz: 1 }.encode()).unwrap();
+        wait_for_state(true, true);
         // Full off: panel_on becomes false, panel_aod becomes false.
         server.write_all(&PanelMsg::Power { on: false, refresh_hz: 0 }.encode()).unwrap();
+        wait_for_state(false, false);
         // Full wake (120 Hz): panel_on becomes true, panel_aod stays false.
         server.write_all(&PanelMsg::Power { on: true, refresh_hz: 120 }.encode()).unwrap();
+        wait_for_state(true, false);
         drop(server);
 
         let ended = panel.ended.0.lock().unwrap();
