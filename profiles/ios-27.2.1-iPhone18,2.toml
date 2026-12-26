@@ -1,8 +1,9 @@
 # OneiOS build profile: iOS 27.2.1 (24B156) for iPhone18,2 (iPhone 17 Pro Max, V54AP, T8150).
 #
 # What oneios-tool build fetch takes from Apple's restore file and what oneios-tool build image makes of it.
-# Every pin below was read on 2026-11-20 from Apple's own data, without downloading the restore file (the SystemOS
-# image's sha256 and plain_sha256 on 2026-11-25 from a fetch; the OS image's are not pinned yet):
+# Every pin below was read from Apple's own data without downloading the restore file (the SystemOS image's
+# sha256/plain_sha256 on 2026-11-25; the OS image's on 2026-12-26 in Actions run 52006220489, after authenticated
+# AEA decryption and independent GNU sha256sum/Python hashlib verification):
 #   - the IPSW's URL, size and SHA-256: https://api.ipsw.me/v4/device/iPhone18,2?type=ipsw
 #   - member names, sizes and CRC-32: the IPSW's ZIP directory (oneios-tool remotezip ls URL)
 #   - component -> member, and sha384: BuildManifest.plist, identity "Customer Erase Install (IPSW)" of v54ap
@@ -41,6 +42,8 @@ size = 9261023232
 crc32 = "5dc2e60e"
 aea = true
 buildmanifest_digest = "d79aac4d1cabe9dfa7ce1499bc64a89e45954268221f83d99ffb3b8505df5ac4e556be9b9b99f5fd7bb84e05d2d8a1b8"
+sha256 = "7f85fe56e6ee790aa2668e8e619b191bc7def16ce21151a638539b5111d64693"
+plain_sha256 = "dbd4bad7728c37d0ba727aa2001c9927d83f05aa8783837f63a70a1a6bff9be8"
 
 [[member]]
 role = "systemos"

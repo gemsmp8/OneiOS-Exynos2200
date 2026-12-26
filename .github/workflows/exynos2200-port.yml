@@ -736,7 +736,7 @@ jobs:
           input=out/image-inputs/24B156/os-hash-pass/141-10103-223.dmg.aea
           plain=out/image-inputs/24B156/os-hash-pass/141-10103-223.dmg
           "$tool" image aea-decrypt "$input" "$plain" \
-            --key-cache "$RUNNER_TEMP/oneios-aea-key-cache" -j 2 \
+            --key-cache "$RUNNER_TEMP/oneios-aea-key-cache" --profile profiles/ios-27.2.1-iPhone18,2.toml -j 2 \
             | tee out/exynos2200/os-image-hashes/aea-decrypt.log
           plain_sha256=$(sha256sum "$plain" | cut -d' ' -f1)
           plain_bytes=$(stat -c '%s' "$plain")
@@ -755,10 +755,10 @@ jobs:
           cat > out/exynos2200/os-image-hashes/OS-INPUT-VERIFICATION.md <<EOF
           # 24B156 OS AEA hash verification
 
-          Only the pinned OS member `141-10103-223.dmg.aea` was fetched. `oneios-tool image fetch` verified the IPSW directory entry, profile size/CRC and BuildManifest identity. The AEA decryptor authenticated the archive and fetched the Apple key-service key into runner temporary storage. The encrypted and decrypted SHA-256 values were independently recomputed with Python hashlib and matched GNU sha256sum.
+          Only the pinned OS member 141-10103-223.dmg.aea was fetched. oneios-tool image fetch verified the IPSW directory entry, profile size/CRC and BuildManifest identity. The AEA decryptor authenticated the archive and checked the plaintext against the profile pin. The encrypted and decrypted SHA-256 values were independently recomputed with Python hashlib and matched GNU sha256sum.
 
-          Encrypted SHA-256: `$OS_ENCRYPTED_SHA256`.
-          Decrypted SHA-256: `$plain_sha256`.
+          Encrypted SHA-256: ${OS_ENCRYPTED_SHA256}.
+          Decrypted SHA-256: ${plain_sha256}.
           Decrypted bytes: $plain_bytes.
           No firmware member, plaintext image, or AEA key is included in this artifact.
           EOF
