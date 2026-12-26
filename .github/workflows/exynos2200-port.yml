@@ -13,6 +13,10 @@ on:
         description: Build the OneOS debug APK
         type: boolean
         default: false
+      gpuctl_only:
+        description: Build only the Android ARM64 gpuctl diagnostic executable
+        type: boolean
+        default: false
 permissions:
   contents: read
   packages: read
@@ -21,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   validate-build:
-    if: github.ref == 'refs/heads/port/exynos2200-s22'
+    if: github.ref == 'refs/heads/port/exynos2200-s22' && !inputs.gpuctl_only
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -202,7 +206,7 @@ jobs:
           retention-days: 14
 
   kernel-prelink:
-    if: github.ref == 'refs/heads/port/exynos2200-s22' && inputs.prelink
+    if: github.ref == 'refs/heads/port/exynos2200-s22' && inputs.prelink && !inputs.gpuctl_only
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -385,7 +389,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   debug-apk:
-    if: github.ref == 'refs/heads/port/exynos2200-s22' && inputs.apk
+    if: github.ref == 'refs/heads/port/exynos2200-s22' && inputs.apk && !inputs.gpuctl_only
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -443,3 +447,58 @@ jobs:
             out/exynos2200/*.sha256
           if-no-files-found: warn
           retention-days: 14
+
+  gpuctl-only:
+    if: github.ref == 'refs/heads/port/exynos2200-s22' && inputs.gpuctl_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Android ARM64 Rust toolchain
+        run: |
+          set -euo pipefail
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" 'ndk;28.2.13676358'
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "NDK=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add aarch64-linux-android aarch64-unknown-none
+
+      - name: Build only the Android ARM64 gpuctl executable
+        env:
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ github.workspace }}/runtime/ndk-cc
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$ndk/aarch64-linux-android30-clang"
+          export CC_aarch64_linux_android="$ndk/aarch64-linux-android30-clang"
+          export AR_aarch64_linux_android="$ndk/llvm-ar"
+          cargo build --locked --release \
+            --manifest-path runtime/Cargo.toml \
+            -p xnuhost --bin gpuctl --target aarch64-linux-android
+
+      - name: Verify executable architecture and write checksum
+        run: |
+          set -euo pipefail
+          mkdir -p out/gpuctl-android-arm64
+          cp runtime/target/aarch64-linux-android/release/gpuctl out/gpuctl-android-arm64/gpuctl
+          chmod 0755 out/gpuctl-android-arm64/gpuctl
+          file out/gpuctl-android-arm64/gpuctl | tee out/gpuctl-android-arm64/BUILD-INFO.txt
+          readelf -h out/gpuctl-android-arm64/gpuctl | grep -E 'Class:|Machine:' | tee -a out/gpuctl-android-arm64/BUILD-INFO.txt
+          grep -q 'ELF 64-bit' out/gpuctl-android-arm64/BUILD-INFO.txt
+          grep -q 'AArch64' out/gpuctl-android-arm64/BUILD-INFO.txt
+          printf 'source_commit=%s\ntarget=aarch64-linux-android\ncommand=gpuctl sgpu-info NODE\n' \
+            "$GITHUB_SHA" >> out/gpuctl-android-arm64/BUILD-INFO.txt
+          (cd out/gpuctl-android-arm64 && sha256sum gpuctl > gpuctl.sha256)
+          cat out/gpuctl-android-arm64/gpuctl.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpuctl-android-arm64
+          path: out/gpuctl-android-arm64/
+          if-no-files-found: error
+          retention-days: 30
