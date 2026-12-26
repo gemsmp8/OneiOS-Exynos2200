@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       prelink:
-        description: Build hosted XNU and prelink with pinned 24B156 firmware inputs
+        description: Prelink hosted XNU only when existing 24B156 kernel inputs are already present (no firmware download)
         type: boolean
         default: false
       apk:
@@ -26,6 +26,7 @@ concurrency:
 jobs:
   validate-build:
     if: github.ref == 'refs/heads/port/exynos2200-s22' && !inputs.gpuctl_only && !contains(github.event.head_commit.message, '[s22-gpuctl-only]')
+    needs: hosted-xnu
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -34,6 +35,50 @@ jobs:
         run: |
           git config core.filemode false
           git grep -zIl -e '^#!' | xargs -0 -r chmod +x
+      - name: Download hosted XNU built from this commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oneios-exynos2200-hosted-xnu-24B156
+          path: out/exynos2200/hosted-xnu
+      - name: Validate hosted XNU provenance and stage it for packaging
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          source=out/exynos2200/hosted-xnu
+          kernel="$source/xnu.macho"
+          record="$source/xnu.macho.build.json"
+          info="$source/BUILD-INFO.txt"
+          test -s "$kernel"
+          test -s "$record"
+          test -s "$info"
+          (cd "$source" && sha256sum --check xnu.macho.sha256)
+          digest=$(sha256sum "$kernel" | cut -d' ' -f1)
+          bytes=$(stat -c '%s' "$kernel")
+          build_id=$(jq -r '.build_id' "$record")
+          grep -Fxq "source_commit=$EXPECTED_COMMIT" "$info"
+          grep -Fxq 'profile=ios-27.2.1-24B156' "$info"
+          grep -Fxq 'arch=arm64e' "$info"
+          grep -Fxq 'crypto=original' "$info"
+          grep -Fxq "build_id=$build_id" "$info"
+          grep -Fxq "sha256=$digest" "$info"
+          grep -Fxq "bytes=$bytes" "$info"
+          jq -e --arg commit "$EXPECTED_COMMIT" --arg digest "$digest" --argjson bytes "$bytes" '
+            .builder == "oneios-kernel" and
+            .profile == "ios-27.2.1-24B156" and
+            .arch == "arm64e" and
+            .sources.oneios == $commit and
+            .sha256 == $digest and .bytes == $bytes and
+            .releasable == true and .prelinked == false and
+            .kernelcache_kexts_added == false and
+            (.apple_binary_inputs | length == 0) and
+            (.restricted_sources | length == 0)
+          ' "$record" >/dev/null
+          mkdir -p out/kernel/current
+          install -m 0644 "$kernel" out/kernel/current/xnu.macho
+          install -m 0644 "$record" out/kernel/current/xnu.macho.build.json
+          printf '%s  %s\n' "$digest" xnu.macho > out/kernel/current/xnu.macho.sha256
+          echo "Validated XNU: profile=ios-27.2.1-24B156 commit=$EXPECTED_COMMIT sha256=$digest bytes=$bytes"
       - name: Rust formatting
         run: |
           cargo fmt --manifest-path runtime/Cargo.toml --all -- --check
@@ -105,6 +150,8 @@ jobs:
       - name: Build, package and validate the source runtime
         env:
           XNUHOST_2D_ONLY: '1'
+          REQUIRE_KERNEL: '1'
+          KERNEL_DIR: ${{ github.workspace }}/out/kernel/current
           JOBS: '2'
           OUT_DIR: ${{ github.workspace }}/out/exynos2200/release
         run: |
@@ -157,26 +204,31 @@ jobs:
           test -x "$extracted/bin/oneios-encoder"
           test -x "$extracted/bin/oneios-drm-blit"
 
-          # A passing host package build is not a full S22 guest runtime: these
-          # payloads are deliberately omitted until exact 24B156/S22 inputs exist.
-          jq -e --arg commit "$GITHUB_SHA" '
+          kernel_sha=$(sha256sum "$extracted/kernel/xnu.macho" | cut -d' ' -f1)
+          jq -e --arg commit "$GITHUB_SHA" --arg kernel_sha "$kernel_sha" '
             .git.commit == $commit and .git.dirty == false and .placeholder == false
-            and .kernel == null and (.kernels | length == 0)
+            and .kernel.path == "kernel/xnu.macho"
+            and .kernel.profile == "ios-27.2.1-24B156"
+            and .kernel.sha256 == $kernel_sha
+            and (.kernels | length == 1)
             and .metal == null and .camera == null and (.metals | length == 0) and (.cameras | length == 0)
           ' \
             "$extracted/runtime.json" >/dev/null
           report="$release/COMPATIBILITY-REPORT.md"
           {
-            echo '# Exynos 2200 runtime package compatibility report: incomplete'
+            echo '# Exynos 2200 runtime package compatibility report: host runtime with hosted XNU'
             echo
             echo "- Source commit: \`$GITHUB_SHA\`"
-            echo '- Runtime archive: source-built Android ARM64 package; manifest and per-file hashes validated.'
+            echo '- Host runtime: source-built Android ARM64 binaries, libraries and resources; package manifest and per-file hashes validated.'
+            echo '- Hosted XNU: included as `kernel/xnu.macho` with the matching build record; profile, source commit, releasability, architecture and SHA-256 validated before packaging.'
+            echo '- `kernel.kc` remains a separate 24B156 guest image artifact and is not substituted for the runtime XNU payload.'
             echo '- Defaults: GPU remains 2D; takeover remains disabled; no phone or GPU submission was used.'
-            echo '- Included: source-built host runtime executables, runtime libraries/resources, catalogs, scripts, manifest and checksums.'
-            echo '- Kernel payload: missing. The package builder found no releasable \`out/kernel/current/xnu.macho\` plus build record; hosted XNU alone is not the final S22 kernel payload.'
-            echo '- Guest Metal/camera addons: missing. No validated iOS 27.2.1 / 24B156 Xclipse 920 addon is available. The Radeon addon target in the repository is iPhone10,3 / 20F66; it is not reused.'
+            echo '- Guest graphics addon: unavailable for Xclipse 920. The optional NativeMetal workflow is Adreno-only and is not included or described as S22-compatible.'
+            echo '- Guest camera addon: built by an independent CI job for iPhone18,2 / 24B156 and published if its checks pass; this package omits it because package validation requires a matching Metal bundle.'
+            echo '- Xclipse 920 hardware validation: not performed. No DMA-BUF operations or GPU submissions were run.'
             echo '- GPU 3D: not enabled. No PRIME import or physical GPU submission tests were run.'
-            echo '- Historical package comparison: the uploaded old archive exceeds the executor attachment download limit, so its full inventory and source commit could not be independently extracted here.'
+            echo '- Next graphics milestone: design and host-test a dedicated family-144 / GFX-10.0 guest backend; keep 3D blocked until SGPU and DMA-BUF provenance are established.'
+            echo '- The Samsung Android host kernel remains installed on the S22 and is not part of this package.'
             echo
             echo '## Archive inventory'
             echo
@@ -190,6 +242,12 @@ jobs:
             oneios-runtime-0.1.0-ci-arm64.tar.zst \
             oneios-tool-0.1.0-ci-android-arm64 \
             runtime.json COMPATIBILITY-REPORT.md COMPONENT-INVENTORY.txt > SHA256SUMS)
+          {
+            echo '### Runtime package artifacts'
+            for file in "$package" "$release/oneios-tool-0.1.0-ci-android-arm64" "$release/runtime.json" "$release/COMPATIBILITY-REPORT.md" "$release/COMPONENT-INVENTORY.txt" "$release/SHA256SUMS"; do
+              printf -- '- `%s`: %s bytes\n' "$(basename "$file")" "$(stat -c '%s' "$file")"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oneios-exynos2200-runtime-candidate
@@ -205,8 +263,98 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  kernel-prelink:
-    if: github.ref == 'refs/heads/port/exynos2200-s22' && inputs.prelink && !inputs.gpuctl_only
+  guest-camera:
+    if: github.ref == 'refs/heads/port/exynos2200-s22' && !inputs.gpuctl_only && !contains(github.event.head_commit.message, '[s22-gpuctl-only]')
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore executable bits
+        run: git grep -zIl -e '^#!' | xargs -0 -r chmod +x
+      - name: Select Xcode and Rust
+        run: |
+          set -euo pipefail
+          pick=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$pick" ]; then sudo xcode-select -s "$pick/Contents/Developer"; fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup override set stable
+          rustc --version
+      - name: Build the 24B156 guest camera addon
+        timeout-minutes: 20
+        env:
+          JOBS: '2'
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
+          tools/oneios-tool/target/release/oneios-tool build guest camera --build 24B156 --out out/exynos2200/camera
+      - name: Validate camera architecture, target, signature and dependencies
+        run: |
+          set -euo pipefail
+          dir=out/exynos2200/camera
+          plugin="$dir/H9ISP.mediacapture"
+          addon="$dir/H9ISP.gpuaddon"
+          cdhashes="$dir/cdhashes.txt"
+          test -s "$plugin" && test -s "$addon" && test -s "$cdhashes"
+          tools/oneios-tool/target/release/oneios-tool ios macho-check --sdk "$plugin" | tee "$dir/H9ISP.macho-check.txt"
+          grep -Fq 'Mach-O arm64e' "$dir/H9ISP.macho-check.txt"
+          grep -Fq 'signed: SHA-256 code directory, 4096-byte pages' "$dir/H9ISP.macho-check.txt"
+          grep -Fq 'ios macho-check passed' "$dir/H9ISP.macho-check.txt"
+          grep -Fq 'arm64e pages=4096 com.oneios.H9ISP' "$cdhashes"
+          otool -L "$plugin" > "$dir/dependencies.txt"
+          for framework in CoreFoundation CoreMedia CoreVideo IOSurface IOKit; do
+            grep -Fq "$framework.framework" "$dir/dependencies.txt" || { echo "::error::Missing linked framework $framework"; exit 1; }
+          done
+          python3 - "$dir" "$GITHUB_SHA" <<'PY'
+          import hashlib, json, pathlib, re, sys
+          d = pathlib.Path(sys.argv[1])
+          plugin = d / "H9ISP.mediacapture"
+          line = (d / "cdhashes.txt").read_text().strip()
+          cdhash = line.split()[0]
+          assert re.fullmatch(r"[0-9a-fA-F]{40}", cdhash), f"unexpected CDHash: {cdhash}"
+          data = plugin.read_bytes()
+          info = {
+              "source_commit": sys.argv[2],
+              "guest_target": "iPhone18,2 24B156",
+              "architecture": "arm64e",
+              "signing": "OneiOS SHA-256 CodeDirectory, 4096-byte pages",
+              "s22_hardware_validation": "not performed",
+              "cdhash": cdhash,
+              "path": plugin.name,
+              "bytes": len(data),
+              "sha256": hashlib.sha256(data).hexdigest(),
+              "addon": "H9ISP.gpuaddon",
+              "addon_sha256": hashlib.sha256((d / "H9ISP.gpuaddon").read_bytes()).hexdigest(),
+              "required_frameworks": ["CoreFoundation", "CoreMedia", "CoreVideo", "IOSurface", "IOKit"],
+          }
+          (d / "CAMERA-BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n")
+          PY
+          (cd "$dir" && shasum -a 256 H9ISP.mediacapture H9ISP.gpuaddon cdhashes.txt H9ISP.macho-check.txt dependencies.txt CAMERA-BUILD-INFO.json > SHA256SUMS)
+      - name: Summarize camera artifact size
+        if: always()
+        run: |
+          set -euo pipefail
+          bytes=$(python3 - <<'PY'
+          from pathlib import Path
+          root = Path("out/exynos2200/camera")
+          print(sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) if root.exists() else 0)
+          PY
+          )
+          echo "### Guest camera artifact" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Target: iPhone18,2 / 24B156; arm64e" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Payload bytes (when built): $bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo '- Published separately; package validation still requires a matching Metal bundle.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success()
+        with:
+          name: oneios-exynos2200-guest-camera-24B156
+          path: out/exynos2200/camera/
+          if-no-files-found: error
+          retention-days: 14
+
+  hosted-xnu:
+    if: github.ref == 'refs/heads/port/exynos2200-s22' && !inputs.gpuctl_only && !contains(github.event.head_commit.message, '[s22-gpuctl-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -288,7 +436,7 @@ jobs:
             --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
           tools/oneios-tool/target/release/oneios-tool kernel hosted-build \
             --root "$GITHUB_WORKSPACE" --name ci-exynos2200 --profile ios-27.2.1-24B156 \
-            --jobs 2 --crypto source --tool "$GITHUB_WORKSPACE/tools/oneios-tool/target/release/oneios-tool"
+            --jobs 2 --crypto original --tool "$GITHUB_WORKSPACE/tools/oneios-tool/target/release/oneios-tool"
           test -s out/kernel/current-hosted-ci-exynos2200/xnu.macho
           file out/kernel/current-hosted-ci-exynos2200/xnu.macho
           mkdir -p out/exynos2200/xnu-logs
@@ -296,8 +444,43 @@ jobs:
             out/exynos2200/xnu.macho
           cp out/kernel/current-hosted-ci-exynos2200/xnu.macho.build.json \
             out/exynos2200/xnu.macho.build.json
-          sha256sum out/exynos2200/xnu.macho > out/exynos2200/xnu.macho.sha256
+          (cd out/exynos2200 && sha256sum xnu.macho > xnu.macho.sha256)
+          jq -e --arg commit "$GITHUB_SHA" '
+            .builder == "oneios-kernel" and .profile == "ios-27.2.1-24B156" and
+            .arch == "arm64e" and .sources.oneios == $commit and .releasable == true and
+            .prelinked == false and .kernelcache_kexts_added == false and
+            (.apple_binary_inputs | length == 0) and (.restricted_sources | length == 0)
+          ' out/exynos2200/xnu.macho.build.json >/dev/null
+          {
+            printf 'source_commit=%s\n' "$GITHUB_SHA"
+            printf 'profile=ios-27.2.1-24B156\n'
+            printf 'arch=arm64e\n'
+            printf 'crypto=original\n'
+            printf 'build_id=%s\n' "$(jq -r '.build_id' out/exynos2200/xnu.macho.build.json)"
+            printf 'sha256=%s\n' "$(sha256sum out/exynos2200/xnu.macho | cut -d' ' -f1)"
+            printf 'bytes=%s\n' "$(stat -c '%s' out/exynos2200/xnu.macho)"
+          } > out/exynos2200/BUILD-INFO.txt
+      - name: Publish hosted XNU and its provenance record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oneios-exynos2200-hosted-xnu-24B156
+          path: |
+            out/exynos2200/xnu.macho
+            out/exynos2200/xnu.macho.build.json
+            out/exynos2200/xnu.macho.sha256
+            out/exynos2200/BUILD-INFO.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Summarize hosted XNU artifact size
+        run: |
+          set -euo pipefail
+          bytes=$(du -cb out/exynos2200/xnu.macho out/exynos2200/xnu.macho.build.json out/exynos2200/xnu.macho.sha256 out/exynos2200/BUILD-INFO.txt | tail -1 | cut -f1)
+          echo "### Hosted XNU artifact" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Profile: iOS 27.2.1 / 24B156 (arm64e)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Artifact payload: $bytes bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SHA-256: $(sha256sum out/exynos2200/xnu.macho | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
       - name: Prelink hosted XNU with pinned 24B156 kernelcache
+        if: inputs.prelink
         timeout-minutes: 30
         env:
           ONEIOS_OS_PROFILE: ios-27.2.1-24B156
@@ -313,16 +496,15 @@ jobs:
           test -s "$hosted"
           test -s "$artifact_xnu"
           cmp --silent "$hosted" "$artifact_xnu"
-          (cd "$GITHUB_WORKSPACE" && sha256sum --check out/exynos2200/xnu.macho.sha256)
+          (cd "$GITHUB_WORKSPACE/out/exynos2200" && sha256sum --check xnu.macho.sha256)
 
           # The matcher and its reviewed fixtures are pinned by get-references.sh.
           scripts/setup/get-references.sh XnuPrelink
 
-          # Uses existing inputs/24B156 when complete; otherwise fetches only the
-          # profile's kernelcache, DeviceTree, and BuildManifest members.
-          scripts/image/kernel-inputs.sh profiles/ios-27.2.1-iPhone18,2.toml
+          # This opt-in path only consumes inputs already staged in the workspace.
+          # It never fetches an IPSW or individual firmware members.
           cache="$GITHUB_WORKSPACE/out/kernel-inputs/24B156/kernelcache.macho"
-          test -s "$cache"
+          test -s "$cache" || { echo '::error::Prelink requested, but out/kernel-inputs/24B156/kernelcache.macho is absent; stage an authorized existing input first.'; exit 1; }
           "$tool" prelink pin "$GITHUB_WORKSPACE/kernel/unixnu/profiles/os/ios-27.2.1-24B156/profile.toml" | grep -Fx "$(sha256sum "$cache" | cut -d' ' -f1)"
 
           mkdir -p "$kernel_out" "$artifact_out"
@@ -358,6 +540,9 @@ jobs:
             fi
           done
           find "$artifact_dir" -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
+          bytes=$(du -sb "$artifact_dir" | cut -f1)
+          echo "### Separate 24B156 guest kernel collection" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Payload bytes (only when prelink inputs were already staged): $bytes" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -380,11 +565,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: oneios-exynos2200-hosted-xnu-24B156
+          name: oneios-exynos2200-hosted-xnu-diagnostics-24B156
           path: |
-            out/exynos2200/xnu.macho
-            out/exynos2200/xnu.macho.build.json
-            out/exynos2200/xnu.macho.sha256
             out/exynos2200/xnu-logs/
           if-no-files-found: warn
           retention-days: 14
