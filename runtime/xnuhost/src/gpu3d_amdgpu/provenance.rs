@@ -190,7 +190,8 @@ pub fn report() -> Vec<String> {
 
     let heap_dir = Path::new("/dev/dma_heap");
     if heap_dir.is_dir() {
-        let mut heaps: Vec<PathBuf> = fs::read_dir(heap_dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        let mut heaps: Vec<PathBuf> =
+            fs::read_dir(heap_dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
         heaps.sort();
         if heaps.is_empty() {
             out.push("DMA-heap nodes: directory exists but contains no visible entries".into());
@@ -217,8 +218,7 @@ pub fn report() -> Vec<String> {
     ));
     out.push("source requirement: the audited Samsung system heap exporter provides dma_buf_ops.get_flags; the SGPU importer calls it without a NULL/return check".into());
     out.push(
-        "safety: no heap allocation, DMA-BUF import, GPU mapping, context creation, or submission was attempted"
-            .into(),
+        "safety: no heap allocation, DMA-BUF import, GPU mapping, context creation, or submission was attempted".into(),
     );
     out
 }
