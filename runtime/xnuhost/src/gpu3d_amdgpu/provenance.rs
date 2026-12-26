@@ -2,8 +2,8 @@
 //! Read-only inspection of the loaded SGPU module metadata and DMA-heap nodes.
 
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 
 fn slice(bytes: &[u8], at: usize, len: usize) -> Option<&[u8]> {
     bytes.get(at..at.checked_add(len)?)
@@ -131,7 +131,10 @@ fn read_text(path: &str) -> Option<String> {
 fn display_module_file(path: &Path, out: &mut Vec<String>) {
     out.push(format!("module candidate: {}", path.display()));
     if path.extension().is_some_and(|ext| matches!(ext.to_str(), Some("xz" | "gz" | "zst"))) {
-        out.push("  ELF metadata: unavailable (compressed module; sysfs build-id may still identify the loaded module)".into());
+        out.push(
+            "  ELF metadata: unavailable (compressed module; sysfs build-id may still identify the loaded module)"
+                .into(),
+        );
         return;
     }
     let Ok(meta) = fs::metadata(path) else {
@@ -147,7 +150,9 @@ fn display_module_file(path: &Path, out: &mut Vec<String>) {
             out.push(format!("  build-id: {}", m.build_id.as_deref().unwrap_or("not present")));
             out.push(format!("  vermagic: {}", m.vermagic.as_deref().unwrap_or("not present")));
         }
-        None => out.push("  ELF metadata: unavailable (not a readable little-endian ELF64 module with section metadata)".into()),
+        None => out.push(
+            "  ELF metadata: unavailable (not a readable little-endian ELF64 module with section metadata)".into(),
+        ),
     }
 }
 
@@ -160,7 +165,10 @@ pub fn report() -> Vec<String> {
     let module_line = fs::read_to_string("/proc/modules")
         .ok()
         .and_then(|s| s.lines().find(|line| line.starts_with("sgpu ")).map(str::to_owned));
-    out.push(format!("loaded module /proc/modules: {}", module_line.as_deref().unwrap_or("not listed (built-in, hidden, or unavailable)")));
+    out.push(format!(
+        "loaded module /proc/modules: {}",
+        module_line.as_deref().unwrap_or("not listed (built-in, hidden, or unavailable)")
+    ));
     for field in ["version", "srcversion", "taint", "initstate"] {
         let path = format!("/sys/module/sgpu/{field}");
         out.push(format!("{field}: {}", read_text(&path).unwrap_or_else(|| "unavailable".into())));
@@ -182,12 +190,7 @@ pub fn report() -> Vec<String> {
 
     let heap_dir = Path::new("/dev/dma_heap");
     if heap_dir.is_dir() {
-        let mut heaps: Vec<PathBuf> = fs::read_dir(heap_dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .collect();
+        let mut heaps: Vec<PathBuf> = fs::read_dir(heap_dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
         heaps.sort();
         if heaps.is_empty() {
             out.push("DMA-heap nodes: directory exists but contains no visible entries".into());
@@ -196,7 +199,11 @@ pub fn report() -> Vec<String> {
             match fs::metadata(&path) {
                 Ok(m) => out.push(format!(
                     "DMA-heap node: {} mode={:o} uid={} gid={} rdev={}",
-                    path.display(), m.mode() & 0o7777, m.uid(), m.gid(), m.rdev()
+                    path.display(),
+                    m.mode() & 0o7777,
+                    m.uid(),
+                    m.gid(),
+                    m.rdev()
                 )),
                 Err(e) => out.push(format!("DMA-heap node: {} metadata error: {e}", path.display())),
             }
@@ -209,7 +216,10 @@ pub fn report() -> Vec<String> {
         read_text("/sys/kernel/dma_heap/total_pools_kb").unwrap_or_else(|| "unavailable".into())
     ));
     out.push("source requirement: the audited Samsung system heap exporter provides dma_buf_ops.get_flags; the SGPU importer calls it without a NULL/return check".into());
-    out.push("safety: no heap allocation, DMA-BUF import, GPU mapping, context creation, or submission was attempted".into());
+    out.push(
+        "safety: no heap allocation, DMA-BUF import, GPU mapping, context creation, or submission was attempted"
+            .into(),
+    );
     out
 }
 

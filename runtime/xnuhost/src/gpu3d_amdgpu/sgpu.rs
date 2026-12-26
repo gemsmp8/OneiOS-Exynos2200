@@ -90,8 +90,7 @@ pub struct MemoryQueries {
 /// Read-only memory-capacity and usage queries. This reports driver answers only; it does not allocate memory.
 pub(super) fn memory_queries(dev: &dyn Dev, fd: std::os::fd::RawFd) -> Result<MemoryQueries, String> {
     let mut sizes = InfoVramGtt::default();
-    info(dev, fd, AMDGPU_INFO_VRAM_GTT, [0; 4], &mut sizes)
-        .map_err(|e| format!("AMDGPU_INFO_VRAM_GTT: {e}"))?;
+    info(dev, fd, AMDGPU_INFO_VRAM_GTT, [0; 4], &mut sizes).map_err(|e| format!("AMDGPU_INFO_VRAM_GTT: {e}"))?;
     let read_u64 = |query, name| {
         let mut value = 0u64;
         info(dev, fd, query, [0; 4], &mut value).map_err(|e| format!("{name}: {e}"))?;
@@ -191,7 +190,9 @@ pub(super) fn query(dev: &dyn Dev, fd: std::os::fd::RawFd, report: &mut impl FnM
     }
     report("Preflight: PASS read-only SGPU/AMDGPU query subset only".into());
     report("Preflight: BLOCKED DMA-BUF import; installed SGPU module provenance and exporter callback pairing are not proven".into());
-    report("Preflight: NOT RUN GPU VA mapping, GPU contexts, command submission, fences, or cache-coherency tests".into());
+    report(
+        "Preflight: NOT RUN GPU VA mapping, GPU contexts, command submission, fences, or cache-coherency tests".into(),
+    );
     report("Preflight: 3D execution remains blocked for S22; keep gpu=2d and takeover=false".into());
     Ok(())
 }

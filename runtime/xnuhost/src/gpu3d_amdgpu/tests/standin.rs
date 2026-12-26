@@ -362,7 +362,7 @@ impl Dev for Stand {
                 DRM_IOCTL_GET_CAP => {
                     let words = std::slice::from_raw_parts_mut(arg.cast::<u64>(), 2);
                     words[1] = match words[0] {
-                        0x5 => 0x3, // DRM_CAP_PRIME: import + export
+                        0x5 => 0x3,  // DRM_CAP_PRIME: import + export
                         0x13 => 0x1, // DRM_CAP_SYNCOBJ
                         _ => 0,
                     };

@@ -42,9 +42,9 @@
 //! kept apart from another's, and the kernel's implicit sync covers what they share).
 mod addon;
 mod fences;
+pub mod provenance;
 pub mod selftest;
 pub mod sgpu;
-pub mod provenance;
 pub mod uapi;
 
 pub use addon::{bundle_targets, gl_in_addon, kernel_knows_gl, plugin_in_addon, Plugin, GL_PLUGIN, PLUGIN};

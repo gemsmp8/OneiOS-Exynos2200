@@ -1416,14 +1416,17 @@ fn galaxy_s22_vangogh_lite_query_profile_and_memory_report() {
     assert_eq!(p.rings, vec![(0, 4), (1, 3)]);
     assert_eq!(p.marketing, "Samsung Xclipse 920 (Vangogh Lite, 73a0)");
     let m = sgpu::memory_queries(&*stand, fd.as_raw_fd()).unwrap();
-    assert_eq!(m, sgpu::MemoryQueries {
-        vram_size: 101,
-        visible_vram_size: 102,
-        gtt_size: 103,
-        vram_usage: 201,
-        gtt_usage: 202,
-        visible_vram_usage: 203,
-    });
+    assert_eq!(
+        m,
+        sgpu::MemoryQueries {
+            vram_size: 101,
+            visible_vram_size: 102,
+            gtt_size: 103,
+            vram_usage: 201,
+            gtt_usage: 202,
+            visible_vram_usage: 203,
+        }
+    );
     assert!(lines.iter().any(|l| l.contains("DRM capability PRIME: 0x3")));
     assert!(lines.iter().any(|l| l.contains("DRM capability SYNCOBJ: 0x1")));
     assert!(lines.iter().any(|l| l.contains("Galaxy S22 Xclipse 920 / universal9925")));
@@ -1432,10 +1435,9 @@ fn galaxy_s22_vangogh_lite_query_profile_and_memory_report() {
     assert!(lines.iter().any(|l| l.contains("gpu=2d and takeover=false")));
     let calls = stand.st().calls.clone();
     assert!(!calls.is_empty());
-    assert!(calls.iter().all(|request| matches!(
-        *request,
-        DRM_IOCTL_VERSION | DRM_IOCTL_GET_CAP | DRM_IOCTL_AMDGPU_INFO
-    )));
+    assert!(calls
+        .iter()
+        .all(|request| matches!(*request, DRM_IOCTL_VERSION | DRM_IOCTL_GET_CAP | DRM_IOCTL_AMDGPU_INFO)));
 }
 
 #[test]
