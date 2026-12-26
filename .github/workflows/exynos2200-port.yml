@@ -581,11 +581,11 @@ jobs:
           sgpu_execution_blocked=true
           guest_boot_validation=not_performed
           EOF
-                    cat > "$artifact_out/VERIFICATION-REPORT.md" <<EOF
+          cat > "$artifact_out/VERIFICATION-REPORT.md" <<EOF
           # iOS 27.2.1 kernel collection verification
 
           - Target profile: iPhone18,2 / iOS 27.2.1 / 24B156.
-          - Container: `kernel.kc`, Mach-O fileset (`MH_FILESET`), arm64 as reported by `file`.
+          - Container: `kernel.kc`, Mach-O fileset (`MH_FILESET`), arm64e as reported by `file`.
           - Input XNU: the hosted XNU artifact from successful Actions run ${{ inputs.hosted_xnu_run_id }}, validated against its build record and SHA-256 before use. Its source commit is `$hosted_xnu_source_commit`.
           - Firmware input: only the pinned `kernelcache.release.v54` member was persisted from the IPSW. The member SHA-384 and decoded kernelcache SHA-256 both matched the pins.
           - Prelink inputs: the committed 24B156 reviewed, pair, stub, and class records plus pinned XnuPrelink fixtures.
@@ -601,6 +601,8 @@ jobs:
           - Input storage for member and decoded cache: $((23545189 + $(stat -c '%s' "$cache"))) bytes (excluding small metadata files).
           EOF
           cp out/kernel-inputs/24B156/INPUT-SIZES.txt "$artifact_out/"
+          chmod 0644 "$artifact_out"/*
+          for file in "$artifact_out"/*; do test "$(stat -c '%a' "$file")" = 644; done
           (cd "$artifact_out" && sha256sum \
             kernel.kc kernel.kc.hashes kernel.kc.build.json kernel.kc.prelink.json \
             kernel.kc.binds.json BUILD-INFO.txt VERIFICATION-REPORT.md INPUT-SIZES.txt \
