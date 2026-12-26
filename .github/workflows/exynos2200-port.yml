@@ -535,6 +535,7 @@ jobs:
         timeout-minutes: 30
         env:
           ONEIOS_OS_PROFILE: ios-27.2.1-24B156
+          HOSTED_XNU_RUN_ID: ${{ inputs.hosted_xnu_run_id }}
         run: |
           set -euo pipefail
           tool="$GITHUB_WORKSPACE/tools/oneios-tool/target/release/oneios-tool"
@@ -560,6 +561,25 @@ jobs:
               .inputs.kernelcache.what == "iPhone18,2 iOS 27.2.1 (24B156) kernelcache.release.v54, decoded" and
               .tools.oneios == $commit
             ' "$kernel_out/kernel.kc.build.json" >/dev/null
+          jq -e '.failures | length == 0' "$kernel_out/kernel.kc.binds.json" >/dev/null
+          class_report="$artifact_out/CLASS-RECHECK.txt"
+          : > "$class_report"
+          for fixture in \
+            kernel/prelink/classes-24B156-v54.json \
+            kernel/patches/oneios-hosted/aes/IOAESAccelerator-24B156-v54.json \
+            kernel/patches/oneios-hosted/gpu/IOAcceleratorES-24B156-v54.json; do
+            jq -e --arg cache "$cache_sha" '.kernelcache_sha256 == $cache' "$fixture" >/dev/null
+            mapfile -t class_names < <(jq -r '.classes | keys[]' "$fixture")
+            regenerated="$artifact_out/$(basename "$fixture").regenerated.json"
+            "$tool" prelink classes --xnuprelink external/XnuPrelink \
+              --kernelcache "$cache" --prelink-report "$kernel_out/kernel.kc.prelink.json" \
+              --out "$regenerated" "${class_names[@]}"
+            jq -S . "$fixture" > "$RUNNER_TEMP/fixture.json"
+            jq -S . "$regenerated" > "$RUNNER_TEMP/regenerated.json"
+            cmp "$RUNNER_TEMP/fixture.json" "$RUNNER_TEMP/regenerated.json"
+            printf 'MATCH %s %s\n' "$(sha256sum "$fixture" | cut -d' ' -f1)" "$fixture" >> "$class_report"
+            rm "$regenerated"
+          done
           cp "$kernel_out/kernel.kc" "$kernel_out/kernel.kc.hashes" \
             "$kernel_out/kernel.kc.build.json" "$kernel_out/kernel.kc.prelink.json" \
             "$kernel_out/kernel.kc.binds.json" "$artifact_out/"
@@ -581,31 +601,41 @@ jobs:
           sgpu_execution_blocked=true
           guest_boot_validation=not_performed
           EOF
-          cat > "$artifact_out/VERIFICATION-REPORT.md" <<EOF
+          cat > "$artifact_out/VERIFICATION-REPORT.md" <<'EOF'
           # iOS 27.2.1 kernel collection verification
 
           - Target profile: iPhone18,2 / iOS 27.2.1 / 24B156.
           - Container: `kernel.kc`, Mach-O fileset (`MH_FILESET`), arm64e as reported by `file`.
-          - Input XNU: the hosted XNU artifact from successful Actions run ${{ inputs.hosted_xnu_run_id }}, validated against its build record and SHA-256 before use. Its source commit is `$hosted_xnu_source_commit`.
+          - Input XNU: the hosted XNU artifact from successful Actions run @HOSTED_XNU_RUN_ID@, validated against its build record and SHA-256 before use. Its source commit is `@HOSTED_XNU_SOURCE_COMMIT@`.
           - Firmware input: only the pinned `kernelcache.release.v54` member was persisted from the IPSW. The member SHA-384 and decoded kernelcache SHA-256 both matched the pins.
-          - Prelink inputs: the committed 24B156 reviewed, pair, stub, and class records plus pinned XnuPrelink fixtures.
-          - Import audit: the prelink build completed successfully; its audit report is included. Stub verification reports zero bad entries.
+          - Prelink inputs: the committed 24B156 reviewed, pair, and stub records plus pinned XnuPrelink fixtures. Existing class snapshots were regenerated from this decoded kernelcache and matched byte-for-byte after canonical JSON formatting; hashes are in `CLASS-RECHECK.txt`.
+          - Import audit: the prelink audit reports zero failures. Stub verification reports 666 good, 0 bad.
           - GPU safety: `gpu=2d`, `takeover=false`, and SGPU execution remains blocked. No phone, DMA-BUF, or GPU submission was used.
           - Boot compatibility: not established; no guest boot test was performed.
 
           ## Sizes
 
           - IPSW kernelcache member saved: 23,545,189 bytes.
-          - Decoded kernelcache on disk: $(stat -c '%s' "$cache") bytes.
-          - Kernel collection: $(stat -c '%s' "$kernel_out/kernel.kc") bytes.
-          - Input storage for member and decoded cache: $((23545189 + $(stat -c '%s' "$cache"))) bytes (excluding small metadata files).
+          - Decoded kernelcache on disk: @DECODED_CACHE_BYTES@ bytes.
+          - Kernel collection: @KERNEL_COLLECTION_BYTES@ bytes.
+          - Input storage for member and decoded cache: @INPUT_STORAGE_BYTES@ bytes (excluding small metadata files).
           EOF
+          decoded_bytes=$(stat -c '%s' "$cache")
+          collection_bytes=$(stat -c '%s' "$kernel_out/kernel.kc")
+          input_bytes=$((23545189 + decoded_bytes))
+          sed -i \
+            -e "s/@HOSTED_XNU_RUN_ID@/$HOSTED_XNU_RUN_ID/g" \
+            -e "s/@HOSTED_XNU_SOURCE_COMMIT@/$hosted_xnu_source_commit/g" \
+            -e "s/@DECODED_CACHE_BYTES@/$decoded_bytes/g" \
+            -e "s/@KERNEL_COLLECTION_BYTES@/$collection_bytes/g" \
+            -e "s/@INPUT_STORAGE_BYTES@/$input_bytes/g" \
+            "$artifact_out/VERIFICATION-REPORT.md"
           cp out/kernel-inputs/24B156/INPUT-SIZES.txt "$artifact_out/"
           chmod 0644 "$artifact_out"/*
           for file in "$artifact_out"/*; do test "$(stat -c '%a' "$file")" = 644; done
           (cd "$artifact_out" && sha256sum \
             kernel.kc kernel.kc.hashes kernel.kc.build.json kernel.kc.prelink.json \
-            kernel.kc.binds.json BUILD-INFO.txt VERIFICATION-REPORT.md INPUT-SIZES.txt \
+            kernel.kc.binds.json BUILD-INFO.txt VERIFICATION-REPORT.md INPUT-SIZES.txt CLASS-RECHECK.txt \
             stubs-check.txt FILE-INFO.txt prelink.log > SHA256SUMS)
           bytes=$(du -sb "$artifact_out" | cut -f1)
           echo "### Verified 24B156 kernel collection" >> "$GITHUB_STEP_SUMMARY"
