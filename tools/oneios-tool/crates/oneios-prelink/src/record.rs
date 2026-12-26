@@ -153,7 +153,7 @@ pub fn run(args: Args) -> Result<()> {
     inputs.set("kernel", file(&args.kernel, None)?);
     inputs.set(
         "kernelcache",
-        file(&args.kernelcache, Some("iPhone18,2 iOS 27.0.1 (24A446) kernelcache.release.v54, decoded"))?,
+        file(&args.kernelcache, Some("iPhone18,2 iOS 27.2.1 (24B156) kernelcache.release.v54, decoded"))?,
     );
     inputs.set("reference_kernel", args.reference.as_ref().map(|r| file(r, None)).transpose()?);
     let mut row = Value::dict();
