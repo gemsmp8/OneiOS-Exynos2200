@@ -1070,6 +1070,8 @@ jobs:
           cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost --lib \
             galaxy_s22_vangogh_lite_query_profile_and_memory_report
           cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost --lib \
+            s22_hardware_profile_is_vangogh_lite_not_xclipse_540
+          cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost --lib \
             universal9925_is_an_accepted_s22_platform_identity
           cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost --lib \
             parses_gnu_build_id_note

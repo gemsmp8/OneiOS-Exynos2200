@@ -22,11 +22,11 @@
 | IP ring counts | GFX 4, compute 3; no other rings reported |
 | DRM PRIME/SYNCOBJ capabilities | `0x3` / `0x1` |
 
-The pair `(device_id=0x73a0, family=144)` is the S22 profile. The A56 Xclipse 540 uses the same device ID with family `147`; this report does not merge those identities. `AMDGPU_INFO_*`, register and DRM capability queries establish only compatibility with the read-only query subset.
+The pair `(device_id=0x73a0, family=144)` is the S22 profile. The A56 Xclipse 540 uses the same device ID with family `147`; this report does not merge those identities. The diagnostic now treats DRM 3.40.0, the complete observed DEV_INFO/VA tuple, GFX ring mask/alignment, `GB_ADDR_CONFIG`, and GFX/compute ring counts as the read-only S22 query profile. A different value is reported as unverified. These queries establish no compatibility for buffer import or GPU work.
 
 ## Memory query coverage
 
-`gpuctl sgpu-info NODE` now additionally issues read-only `AMDGPU_INFO_VRAM_GTT`, `AMDGPU_INFO_VRAM_USAGE`, `AMDGPU_INFO_GTT_USAGE`, and `AMDGPU_INFO_VIS_VRAM_USAGE` queries. It reports driver-returned VRAM, visible VRAM and GTT sizes and usage. These values are informational and do not allocate memory or validate the DMA-BUF exporter/importer path.
+`gpuctl sgpu-info NODE` additionally issues read-only `AMDGPU_INFO_VRAM_GTT`, `AMDGPU_INFO_VRAM_USAGE`, `AMDGPU_INFO_GTT_USAGE`, and `AMDGPU_INFO_VIS_VRAM_USAGE` queries. The mock fixture exercises their return layout, but the physical values have not been supplied in the recorded S22 output; treat those queries as not yet physically confirmed. They do not allocate memory or validate the DMA-BUF exporter/importer path.
 
 ## Module and heap provenance command
 
@@ -42,7 +42,7 @@ The report deliberately leaves installed source provenance `UNVERIFIED` until th
 
 ## Preflight state
 
-- **Read-only UAPI queries:** observed to pass for the S22 tuple above.
+- **Read-only UAPI queries:** observed to pass for DRM 3.40.0, device/ring/register queries, and DRM capabilities in the supplied S22 output. Memory size/usage queries are implemented and covered by fixtures, but have no recorded physical output.
 - **DMA-BUF allocation/import:** blocked and not run. PRIME capability `0x3` is advertisement only.
 - **GPU VA mapping, GPU contexts, command submission, fences and cache synchronization:** unverified and not run.
 - **Guest Metal and UI performance:** unverified. Existing A56 addon packaging targets iOS 16.5 / iPhone10,3 / 20F66, not the S22 iOS 27.2.1 / iPhone18,2 / 24B156 target.

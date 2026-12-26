@@ -36,14 +36,40 @@ pub const S22_VANGOGH_LITE: HardwareProfile = HardwareProfile {
     gfx_minor: 0,
 };
 
+/// DRM_IOCTL_VERSION observed on the GZD7 Galaxy S22 SGPU render node. This is a query-profile pin only: matching
+/// this number does not qualify PRIME import, GPU execution, or a particular loaded module build.
+pub const S22_DRM_VERSION: [i32; 3] = [3, 40, 0];
+
+pub const S22_GB_ADDR_CONFIG: u32 = 0x0000_0142;
+pub const S22_IP_RINGS: [(u32, u32); 2] = [(AMDGPU_HW_IP_GFX, 4), (AMDGPU_HW_IP_COMPUTE, 3)];
+
+pub(super) fn matches_drm_version(version: [i32; 3]) -> bool {
+    version == S22_DRM_VERSION
+}
+
 pub(super) fn matches_hardware_profile(device: &InfoDevice, gfx: &InfoHwIp) -> bool {
     device.device_id == S22_VANGOGH_LITE.device_id
         && device.family == S22_VANGOGH_LITE.family
         && device.chip_rev == S22_VANGOGH_LITE.chip_rev
         && device.external_rev == S22_VANGOGH_LITE.external_rev
+        && device.cu_active_number == 6
+        && device.virtual_address_offset == 0x0800_0000
+        && device.virtual_address_max == 0x0000_8000_0000_0000
+        && device.high_va_offset == 0xffff_8000_0000_0000
+        && device.high_va_max == 0xffff_ffff_f800_0000
+        && device.virtual_address_alignment == 4096
+        && device.gart_page_size == 4096
         && gfx.hw_ip_version_major == S22_VANGOGH_LITE.gfx_major
         && gfx.hw_ip_version_minor == S22_VANGOGH_LITE.gfx_minor
         && gfx.ip_discovery_version == 0
+        && gfx.available_rings == 0x0f
+        && gfx.capabilities_flags == 0
+        && gfx.ib_start_alignment == 32
+        && gfx.ib_size_alignment == 32
+}
+
+pub(super) fn matches_renderer_profile(gb_addr_config: u32, rings: &[(u32, u32)]) -> bool {
+    gb_addr_config == S22_GB_ADDR_CONFIG && rings == &S22_IP_RINGS[..]
 }
 
 fn matches_profile(f: &HostFacts) -> bool {
@@ -112,6 +138,13 @@ pub(super) fn query(dev: &dyn Dev, fd: std::os::fd::RawFd, report: &mut impl FnM
         return Err(format!("DRM_IOCTL_VERSION reports {name}, expected amdgpu"));
     }
     report(format!("SGPU DRM identity: {name} {major}.{minor}.{patch}"));
+    if matches_drm_version([major, minor, patch]) {
+        report("DRM version profile: PASS observed GZD7 SGPU version 3.40.0".into());
+    } else {
+        report(format!(
+            "DRM version profile: UNVERIFIED (observed {major}.{minor}.{patch}; S22 query fixture is 3.40.0)"
+        ));
+    }
 
     let mut device = InfoDevice::default();
     info(dev, fd, AMDGPU_INFO_DEV_INFO, [0; 4], &mut device).map_err(|e| format!("AMDGPU_INFO_DEV_INFO: {e}"))?;
@@ -148,9 +181,11 @@ pub(super) fn query(dev: &dyn Dev, fd: std::os::fd::RawFd, report: &mut impl FnM
     }
     let renderer = probe(dev, fd)?;
     report(format!("Renderer queries: GB_ADDR_CONFIG=0x{:08x} IP rings={:?}", renderer.gb_addr_config, renderer.rings));
-    if matches_hardware_profile(&device, &gfx) {
+    let hardware_profile = matches_hardware_profile(&device, &gfx);
+    let renderer_profile = matches_renderer_profile(renderer.gb_addr_config, &renderer.rings);
+    if hardware_profile && renderer_profile && matches_drm_version([major, minor, patch]) {
         report(format!(
-            "Hardware profile: PASS Galaxy S22 Xclipse 920 / {} (device=0x{:04x}, family={}, rev=0x{:x}, ext_rev=0x{:x}, GFX {}.{})",
+            "Read-only query profile: PASS Galaxy S22 Xclipse 920 / {} (device=0x{:04x}, family={}, rev=0x{:x}, ext_rev=0x{:x}, GFX {}.{}, GB_ADDR_CONFIG=0x{:08x}, IP rings={:?})",
             S22_VANGOGH_LITE.platform,
             device.device_id,
             device.family,
@@ -158,10 +193,12 @@ pub(super) fn query(dev: &dyn Dev, fd: std::os::fd::RawFd, report: &mut impl FnM
             device.external_rev,
             gfx.hw_ip_version_major,
             gfx.hw_ip_version_minor,
+            renderer.gb_addr_config,
+            renderer.rings,
         ));
     } else {
         report(format!(
-            "Hardware profile: UNVERIFIED (expected Galaxy S22 Xclipse 920 / {}, device=0x{:04x}, family={}, rev=0x{:x}, ext_rev=0x{:x}, GFX {}.{})",
+            "Read-only query profile: UNVERIFIED (expected Galaxy S22 Xclipse 920 / {}, device=0x{:04x}, family={}, rev=0x{:x}, ext_rev=0x{:x}, GFX {}.{}, GB_ADDR_CONFIG=0x{:08x}, IP rings={:?}, DRM 3.40.0)",
             S22_VANGOGH_LITE.platform,
             S22_VANGOGH_LITE.device_id,
             S22_VANGOGH_LITE.family,
@@ -169,6 +206,8 @@ pub(super) fn query(dev: &dyn Dev, fd: std::os::fd::RawFd, report: &mut impl FnM
             S22_VANGOGH_LITE.external_rev,
             S22_VANGOGH_LITE.gfx_major,
             S22_VANGOGH_LITE.gfx_minor,
+            renderer.gb_addr_config,
+            renderer.rings,
         ));
     }
     match memory_queries(dev, fd) {
@@ -188,10 +227,10 @@ pub(super) fn query(dev: &dyn Dev, fd: std::os::fd::RawFd, report: &mut impl FnM
             return Err(format!("DRM capability {name} is missing the required bit 0x{required:x}"));
         }
     }
-    report("Preflight: PASS read-only SGPU/AMDGPU query subset only".into());
+    report("Preflight: PASS read-only SGPU/AMDGPU queries only; no allocation or GPU work".into());
     report("Preflight: BLOCKED DMA-BUF import; installed SGPU module provenance and exporter callback pairing are not proven".into());
     report(
-        "Preflight: NOT RUN GPU VA mapping, GPU contexts, command submission, fences, or cache-coherency tests".into(),
+        "Preflight: NOT RUN PRIME_FD_TO_HANDLE, GEM_VA, AMDGPU_CTX, AMDGPU_CS, WAIT_CS, syncobj fence operations, or cache-coherency tests".into(),
     );
     report("Preflight: 3D execution remains blocked for S22; keep gpu=2d and takeover=false".into());
     Ok(())
@@ -280,8 +319,14 @@ mod tests {
         assert_eq!(S22_VANGOGH_LITE.platform, "universal9925");
         assert_eq!(AMDGPU_FAMILY_XCLIPSE, 147);
         assert_eq!(AMDGPU_FAMILY_VANGOGH_LITE, 144);
+        assert!(matches_drm_version([3, 40, 0]));
+        assert!(!matches_drm_version([3, 49, 0]));
         assert!(matches_hardware_profile(&device, &gfx));
+        assert!(matches_renderer_profile(0x142, &[(AMDGPU_HW_IP_GFX, 4), (AMDGPU_HW_IP_COMPUTE, 3)]));
+        assert!(!matches_renderer_profile(0x142, &[(AMDGPU_HW_IP_GFX, 4)]));
+        assert!(!matches_renderer_profile(0x143, &[(AMDGPU_HW_IP_GFX, 4), (AMDGPU_HW_IP_COMPUTE, 3)]));
         assert!(!matches_hardware_profile(&InfoDevice { family: AMDGPU_FAMILY_XCLIPSE, ..device }, &gfx));
         assert!(!matches_hardware_profile(&device, &InfoHwIp { hw_ip_version_major: 11, ..gfx }));
+        assert!(!matches_hardware_profile(&device, &InfoHwIp { available_rings: 0x7, ..gfx }));
     }
 }

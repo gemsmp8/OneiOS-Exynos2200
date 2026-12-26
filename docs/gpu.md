@@ -17,7 +17,7 @@ kernel tunnels those calls to virtio-gpu's AMDGPU DRM context, and `xnuhost` sub
 stock hosted `NativeAdrenoMetalV2` and the optional `metal2vulkan-rt` with Turnip target the MSM/KGSL path. Their
 24B156 builds establish a guest toolchain precedent for iOS 27, with a different GPU interface and shader backend.
 
-The Radeon kit has several 20F66 dependencies. The Mesa, Metal and GLES builds link as `arm64-apple-ios16.5`
+The Radeon kit has several 20F66 dependencies. `userland/metal-amd/patches/mesa/0007-amdgpu-xclipse540.patch` recognizes family `147` for the A56 Xclipse 540; it does not qualify the S22's family `144` Vangogh Lite. The Mesa, Metal and GLES builds link as `arm64-apple-ios16.5`
 against 20F66 stubs. The Metal and GLES bundle builders emit `iPhone10,3 20F66`, and `build guest radeon` verifies
 that target. The A56 placement code compares the kit target with the image model and build before writing
 `kernel.kc.gpuaddon` and merging the executable CDHashes into owner trust. The hosted AMDGPU renderer also
@@ -34,7 +34,7 @@ iPhoneOS SDK can supply headers and public stubs. Private Mach-O imports and pri
 matching evidence from the 24B156 guest. This audit produced no Radeon bundle for that build.
 
 The first guest development step is to build the existing Darwin vdrm and `oneios-amdgpu-probe` for the
-verified 24B156 ABI. Check Mesa's Xclipse device identification, shader ISA, and addrlib selection against
+verified 24B156 ABI. Check Mesa's family-144/Xclipse 920 device identification, shader ISA, and addrlib selection against
 the 920's measured device and hardware-IP records. The existing `--screen` probe checks fenced buffer and
 texture clears with readback. Running it in a guest requires a verified SGPU host path and either a matching
 Radeon bundle or a separately designed diagnostic harness with the same host safety checks. The shipping
