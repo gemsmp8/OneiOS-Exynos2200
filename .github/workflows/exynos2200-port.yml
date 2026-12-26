@@ -27,7 +27,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Restore executable bits
-        run: git grep -zIl -e '^#!' | xargs -0 -r chmod +x
+        run: |
+          git config core.filemode false
+          git grep -zIl -e '^#!' | xargs -0 -r chmod +x
       - name: Rust formatting
         run: |
           cargo fmt --manifest-path runtime/Cargo.toml --all -- --check
@@ -153,7 +155,11 @@ jobs:
 
           # A passing host package build is not a full S22 guest runtime: these
           # payloads are deliberately omitted until exact 24B156/S22 inputs exist.
-          jq -e '.kernel == null and (.kernels | length == 0) and .metal == null and .camera == null and (.metals | length == 0) and (.cameras | length == 0)' \
+          jq -e --arg commit "$GITHUB_SHA" '
+            .git.commit == $commit and .git.dirty == false and .placeholder == false
+            and .kernel == null and (.kernels | length == 0)
+            and .metal == null and .camera == null and (.metals | length == 0) and (.cameras | length == 0)
+          ' \
             "$extracted/runtime.json" >/dev/null
           report="$release/COMPATIBILITY-REPORT.md"
           {
