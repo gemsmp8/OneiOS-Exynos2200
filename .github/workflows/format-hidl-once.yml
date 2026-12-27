@@ -1,3 +1,4 @@
+# Temporary formatting runner for the HIDL backend patch.
 name: One-time HIDL Rust formatting
 on:
   push:
@@ -24,9 +25,7 @@ jobs:
           cargo fmt --manifest-path runtime/Cargo.toml --all
           cargo fmt --manifest-path tools/oneios-tool/Cargo.toml --all
           git diff --check
-      - name: Commit formatting and trigger validation
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Commit formatting
         run: |
           if ! git diff --quiet; then
             git config user.name "github-actions[bot]"
