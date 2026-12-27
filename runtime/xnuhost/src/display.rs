@@ -3037,6 +3037,10 @@ mod kms {
             offsets: [offset, 0, 0, 0],
             modifier: [if has_mod { modifier } else { 0 }, 0, 0, 0],
         };
+        logi!(
+            "ikernel: scanout: ADDFB2 args width={} height={} fourcc={:#010x} flags={:#x} handles={:?} pitches={:?} offsets={:?} modifiers={:?}",
+            cmd.width, cmd.height, cmd.pixel_format, cmd.flags, cmd.handles, cmd.pitches, cmd.offsets, cmd.modifier
+        );
         if !call(raw, ADDFB2, &mut cmd) {
             return Err(std::io::Error::last_os_error());
         }

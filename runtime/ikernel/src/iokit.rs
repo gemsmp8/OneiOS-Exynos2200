@@ -4114,6 +4114,7 @@ fn swap_event_signal(e: &SwapEvent) {
 
 fn swap_end(mut swap: Swap) {
     swap.queued_ns = frames_now_ns();
+    crate::presentation_trace::record("swap_end", swap.id as u64, swap.queued_ns, true);
     g_swap_parsed.fetch_add(1, Ordering::Relaxed);
     if !panel_is_on() {
         // Screen is locked / powered off: do not present onto a blanked panel (avoids lock/unlock
@@ -7969,6 +7970,7 @@ pub fn serve(kind: Kobj, rq: &Request, out: &mut ReplySpec) -> bool {
                     crate::home_cores::end();
                     pace_swap_begin(swaps_lock(), swap_taken(), hostlink::g_refresh_hz.load(Ordering::Relaxed));
                     oscal[0] = g_swap_id.fetch_add(1, Ordering::Relaxed).wrapping_add(1) as u64;
+                    crate::presentation_trace::record("swap_begin", oscal[0], 0, false);
                 } else if selector == 5 && inband.len() >= 0xac {
                     // SwapEnd(swap state)
                     if log_on(Log::kMissing) {

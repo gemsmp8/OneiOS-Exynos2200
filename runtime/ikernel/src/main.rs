@@ -47,6 +47,8 @@ mod identity;
 mod iokit;
 mod iosurface;
 mod ipc;
+#[path = "../../presentation_trace.rs"]
+mod presentation_trace;
 mod isa_compat;
 mod jailbreak;
 mod kevent;

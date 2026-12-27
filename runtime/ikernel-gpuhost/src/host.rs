@@ -3956,6 +3956,7 @@ impl Host {
         render: Option<FrameWait>,
     ) -> i32 {
         *copied = 0;
+        crate::presentation_trace::record("gpu_host_present_rpc_begin", since_ns, surface as u64, true);
         let Some(ref display_out) = self.started().display_out else { return K_IO_RETURN_UNSUPPORTED };
         if surface != 0 && !display_out.showing() && !display_out.wait_showing_if_scanout(Duration::from_millis(50)) {
             self.present_none(Some("the app shows nothing"), 0);
@@ -3978,6 +3979,7 @@ impl Host {
             .wait_timeout_while(p, Duration::from_millis(drawn_ms), pending)
             .unwrap_or_else(|e| e.into_inner());
         p = guard;
+        crate::presentation_trace::record("gpu_host_present_rpc_return", since_ns, (u64::from(seqno) << 1) | u64::from(timeout.timed_out()), false);
         if timeout.timed_out() {
             let n = self.presents_not_drawn.fetch_add(1, Ordering::Relaxed) + 1;
             if n <= 10 || n.is_multiple_of(256) {

@@ -454,6 +454,7 @@ impl CommitTrace {
 struct Held {
     sample: Option<Box<changes::Sample>>,
     buffer: u64,
+    frame_ns: u64,
     image: ImageToken,
 }
 
@@ -700,6 +701,7 @@ impl Scanout {
         swap_ns: u64,
         transfer: u32,
     ) -> Presented {
+        crate::presentation_trace::record("scanout_frame_enqueue", swap_ns, layout.id, false);
         let mut s = self.lock();
         self.ensure_link_locked(&mut s);
         if s.link.is_some() && s.held.len() >= self.config.images {
@@ -734,6 +736,7 @@ impl Scanout {
         let first = !s.sent.contains(&layout.id);
         if first {
             let p = layout.buffer_packet();
+            crate::presentation_trace::record("dmabuf_buffer_delivery", swap_ns, layout.id, false);
             ok = send_packet(sock, &p, dmabuf);
             if ok {
                 s.sent.insert(layout.id);
@@ -747,6 +750,7 @@ impl Scanout {
             p.seq = seq;
             p.time_ns = swap_ns;
             p.flags = transfer | if acquire.is_some() { ACQUIRE_FENCE } else { 0 };
+            crate::presentation_trace::record("dmabuf_frame_delivery", swap_ns, (u64::from(seq) << 32) | layout.id, false);
             ok = send_packet(sock, &p, acquire.as_ref().map_or(-1, |f| f.as_raw_fd()));
         }
         if !ok {
@@ -758,7 +762,7 @@ impl Scanout {
             return Presented::Dropped;
         }
         let sample = s.compare.as_ref().and_then(|tx| changes::Sample::capture(*layout, dmabuf, tx));
-        s.held.insert(seq, Held { buffer: layout.id, image, sample });
+        s.held.insert(seq, Held { buffer: layout.id, frame_ns: swap_ns, image, sample });
         s.frames += 1;
         let now = Instant::now();
         let since = *s.since.get_or_insert(now);
@@ -859,6 +863,7 @@ impl Scanout {
             }
             match s.held.remove(&p.seq) {
                 Some(held) if held.buffer == p.buffer || p.buffer == 0 => {
+                    crate::presentation_trace::record("scanout_released", held.frame_ns, (u64::from(p.seq) << 32) | p.buffer, false);
                     s.released += 1;
                     let showing = s.showing;
                     if showing {

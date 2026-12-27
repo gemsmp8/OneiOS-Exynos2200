@@ -177,6 +177,7 @@ pub extern "C" fn nmb_command_buffer_new(queue: *mut NmbQueue) -> *mut NmbComman
         let q = get(queue)?;
         let d = device_of(q.1);
         let seq = d.gate.open();
+        crate::presentation_trace::record("metal_cb_create", 0, seq, false);
         let cb = match q.0.command_buffer() {
             Ok(cb) => cb,
             Err(why) => {
@@ -198,6 +199,7 @@ pub extern "C" fn nmb_command_buffer_new(queue: *mut NmbQueue) -> *mut NmbComman
         let done: Arc<(Mutex<bool>, std::sync::Condvar)> = Arc::default();
         let (flag, device, signal) = (closed.clone(), SendRef(q.1), done.clone());
         cb.add_completed_handler(move |_| {
+            crate::presentation_trace::record("metal_cb_completed", 0, seq, false);
             let device = device;
             close(device.0, seq, &flag);
             let (lock, cv) = &*signal;
@@ -298,9 +300,11 @@ pub extern "C" fn nmb_command_buffer_on_scheduled(
     guard(false, || {
         let handler = handler.ok_or("null handler")?;
         let context = Context(context);
-        get(command_buffer)?
-            .cb
+        let c = get(command_buffer)?;
+        let seq = c.seq;
+        c.cb
             .add_scheduled_handler(move |_| {
+                crate::presentation_trace::record("metal_cb_scheduled", 0, seq, false);
                 let context = context;
                 handler(context.0)
             })
@@ -322,6 +326,7 @@ pub extern "C" fn nmb_command_buffer_commit(command_buffer: *mut NmbCommandBuffe
     guard(false, || {
         let c = get(command_buffer)?;
         c.cb.commit().map_err(e("commit"))?;
+        crate::presentation_trace::record("metal_cb_commit", 0, c.seq, true);
         c.committed.store(true, Ordering::Release);
         Ok(true)
     })

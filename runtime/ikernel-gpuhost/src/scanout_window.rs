@@ -268,6 +268,10 @@ impl SlotAllocator for GrallocAllocator {
             (self.ndk.ahb_get_id)(ahb, &mut id);
             (self.ndk.ahb_describe)(ahb, &mut desc);
         }
+        (self.say)(&format!(
+            "the scanout: AHardwareBuffer desc width={} height={} layers={} format={:#x} usage={:#x} stride={} plane_count=unavailable plane_layout=unavailable",
+            desc.width, desc.height, desc.layers, desc.format, desc.usage, desc.stride
+        ));
         if id == 0 {
             id = anwb as usize as u64;
         }
@@ -837,6 +841,7 @@ unsafe extern "C" fn anw_dequeue_buffer(
         return -libc::EAGAIN;
     };
     st.slots[idx].in_use = true;
+    crate::presentation_trace::record("native_window_dequeue", inner.last_swap_ns.load(Ordering::Acquire), idx as u64, false);
     *out_buffer = st.slots[idx].anwb;
     *out_fence_fd = fence;
     0
@@ -874,6 +879,7 @@ unsafe extern "C" fn anw_queue_buffer(w: *mut RawANativeWindow, buffer: *mut c_v
     };
     let acquire = (fence_fd >= 0).then(|| OwnedFd::from_raw_fd(fence_fd));
     let swap_ns = inner.last_swap_ns.swap(0, Ordering::AcqRel);
+    crate::presentation_trace::record("native_window_queue", swap_ns, idx as u64, false);
     let inner_ptr = w as *mut ScanoutWindowInner;
     ScanoutWindowInner::inc_ref_ptr(inner_ptr);
     let token = scanout::ImageToken::Direct(WindowSlotImage { inner: inner_ptr, idx });

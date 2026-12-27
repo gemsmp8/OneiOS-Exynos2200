@@ -709,6 +709,7 @@ struct CachedBuffer {
 struct ShownFrame {
     buffer: u64,
     seq: u32,
+    frame_ns: u64,
     shown_ns: u64,
     /// The original KMS descriptor. Even after an EBUSY retry observes completion, Qualcomm
     /// command mode needs this frame's own PP_DONE fence for RELEASED.
@@ -720,6 +721,7 @@ struct PendingFrame {
     transfer: u32,
     buffer: u64,
     seq: u32,
+    frame_ns: u64,
     queued_ns: u64,
     acquire_fence: Option<OwnedFd>,
 }
@@ -861,6 +863,7 @@ impl Connection {
     }
 
     fn send_released(&self, buffer: u64, seq: u32, time_ns: u64, fence: Option<&OwnedFd>) -> std::io::Result<()> {
+        crate::presentation_trace::record("buffer_release", 0, (u64::from(seq) << 32) | buffer, false);
         let pkt = Packet::released(buffer, seq, time_ns, fence.is_some());
         send_packet(self.fd.as_raw_fd(), &pkt, fence.map(|f| f.as_raw_fd()))
     }
@@ -952,8 +955,10 @@ impl Connection {
             self.kms_owner.store(true, Ordering::Release);
         }
         let flip_started_ns = xh_core::time::monotonic_ns();
+        crate::presentation_trace::record("kms_flip_begin", p.frame_ns, (u64::from(p.seq) << 32) | u64::from(fb_id), false);
         let flip_result = backend.flip(fb_id, p.acquire_fence.as_ref().map(|f| f.as_raw_fd()), p.transfer);
         let flip_call_ns = xh_core::time::monotonic_ns().saturating_sub(flip_started_ns);
+        crate::presentation_trace::record("kms_flip_return", p.frame_ns, (u64::from(p.seq) << 32) | flip_call_ns, false);
         match flip_result {
             Ok(out_fence) => {
                 // Close acquire fence after commit (dropped with `p`).
@@ -979,6 +984,7 @@ impl Connection {
                 let prev = self.on_screen.replace(ShownFrame {
                     buffer: p.buffer,
                     seq: p.seq,
+                    frame_ns: p.frame_ns,
                     shown_ns: now_ns,
                     out_fence,
                     fence_signaled: false,
@@ -989,6 +995,7 @@ impl Connection {
                     // fence, which must stay with the new frame for EBUSY and blanking.
                     let own_fence = if self_release { prev.out_fence } else { None };
                     let release_fence = own_fence.as_ref().or_else(|| self.pending_out_fence());
+                    crate::presentation_trace::record("release_fence_handoff", prev.frame_ns, (u64::from(prev.seq) << 32) | u64::from(release_fence.is_some()), false);
                     self.send_released(prev.buffer, prev.seq, prev.shown_ns, release_fence)?;
                     if let Some(fbuf) = self.forgotten_active.remove(&prev.buffer) {
                         let retire_fence = own_fence.or_else(|| self.pending_out_fence()?.try_clone().ok());
@@ -1173,6 +1180,7 @@ impl Connection {
                     return Err("invalid FRAME transfer".into());
                 }
                 let wants_fence = (pkt.flags & FLAG_ACQUIRE_FENCE) != 0;
+                crate::presentation_trace::record("xnuhost_frame_received", pkt.time_ns, (u64::from(pkt.seq) << 32) | pkt.buffer, true);
                 if wants_fence != fd.is_some() {
                     return Err(ProtoError::BadFdCount {
                         expected: usize::from(wants_fence),
@@ -1193,6 +1201,7 @@ impl Connection {
                     transfer,
                     buffer: pkt.buffer,
                     seq: pkt.seq,
+                    frame_ns: pkt.time_ns,
                     queued_ns: xh_core::time::monotonic_ns(),
                     acquire_fence: fd,
                 }) {
@@ -1532,6 +1541,7 @@ fn receiver_main(
                         // Already signaled: do not poll it again or poll() would return immediately in a 0-ms spin.
                         if let Some(frame) = c.on_screen.as_mut() {
                             frame.fence_signaled = true;
+                            crate::presentation_trace::record("fence_complete", frame.frame_ns, u64::from(frame.seq), false);
                         }
                         timeout_ms = 8;
                     } else {
@@ -1715,6 +1725,7 @@ fn receiver_main(
                 if fence_ready {
                     if let Some(frame) = c.on_screen.as_mut() {
                         frame.fence_signaled = true;
+                        crate::presentation_trace::record("fence_complete", frame.frame_ns, u64::from(frame.seq), false);
                     }
                 }
                 c.waiting_busy = false;
@@ -2511,6 +2522,7 @@ mod tests {
                 transfer: 0,
                 buffer: id,
                 seq: id as u32,
+                frame_ns: 0,
                 queued_ns: xh_core::time::monotonic_ns(),
                 acquire_fence: None,
             });
