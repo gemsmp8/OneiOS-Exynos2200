@@ -2,8 +2,8 @@
 //! HIDL 1.x transport for the Wi-Fi supplicant. Methods shared with the AIDL backend are exposed through
 //! `super::Supplicant`; callback messages are translated to the existing `SupEvent` state machine.
 
-use super::{plan_join, JoinState, Shared, Status, SupEvent, DEATH_COOKIE, KM_NONE, KM_OWE};
 use super::proto::OwJoin;
+use super::{plan_join, JoinState, Shared, Status, SupEvent, DEATH_COOKIE, KM_NONE, KM_OWE};
 use crate::hal::binder::{self, Binder, Commands, Handler, Incoming, Looper};
 use crate::hal::hidl::{self, HidlParcel, HidlReader};
 use crate::{br_error, br_info};
@@ -171,7 +171,11 @@ fn status(r: &mut HidlReader<'_>) -> Result<(), i32> {
     if r.is_bad() {
         return Err(-libc::EPROTO);
     }
-    if code == 0 { Ok(()) } else { Err(-libc::EREMOTEIO) }
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(-libc::EREMOTEIO)
+    }
 }
 
 pub(super) struct HidlSupplicant {
@@ -191,13 +195,15 @@ pub(super) struct HidlSupplicant {
 impl HidlSupplicant {
     pub fn open(ifname: &str, wait_ms: u32, shared: Arc<Shared>) -> Option<Self> {
         let path = Binder::path_from_env("ONEIOS_HWBINDER", "/dev/hwbinder");
-        let binder = Arc::new(Binder::open(Path::new(&path)).inspect_err(|e| {
-            br_error!("wifi: supplicant HIDL: {path}: {}", binder::strerror(e.errno()))
-        }).ok()?);
+        let binder = Arc::new(
+            Binder::open(Path::new(&path))
+                .inspect_err(|e| br_error!("wifi: supplicant HIDL: {path}: {}", binder::strerror(e.errno())))
+                .ok()?,
+        );
         let handler = Arc::new(CallbackHandler { shared: shared.clone() });
-        let looper = Looper::start(binder.clone(), handler.clone()).inspect_err(|e| {
-            br_error!("wifi: supplicant HIDL: cannot start binder callback looper: {e}")
-        }).ok()?;
+        let looper = Looper::start(binder.clone(), handler.clone())
+            .inspect_err(|e| br_error!("wifi: supplicant HIDL: cannot start binder callback looper: {e}"))
+            .ok()?;
         let mut client = HidlSupplicant {
             binder,
             handler,
@@ -288,7 +294,11 @@ impl HidlSupplicant {
                     br_error!(
                         "wifi: supplicant HIDL: no ISupplicant/default from hwservicemanager: {}{}",
                         binder::strerror(rc),
-                        if rc == -libc::ENOENT { " (not registered, or SELinux denies find to this domain)" } else { "" }
+                        if rc == -libc::ENOENT {
+                            " (not registered, or SELinux denies find to this domain)"
+                        } else {
+                            ""
+                        }
                     );
                     return Err(rc);
                 }
@@ -322,7 +332,9 @@ impl HidlSupplicant {
         let Ok(ids) = self.call(iface, IFACE_LIST_NETWORKS, &p, |r| {
             status(r)?;
             r.u32_vec(32).ok_or(-libc::EPROTO)
-        }) else { return };
+        }) else {
+            return;
+        };
         for id in ids {
             let mut p = HidlParcel::new();
             p.put_token(SUP_IFACE_BASE_10);

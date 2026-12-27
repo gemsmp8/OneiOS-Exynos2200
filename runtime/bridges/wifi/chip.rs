@@ -16,9 +16,9 @@
 //! hardware-independent unit coverage in `chip_hidl.rs`, `supplicant_hidl.rs` and `hal/hidl.rs`.
 //! C: wifi/chip.h, wifi/chip.c.
 
+use super::chip_hidl;
 use crate::hal::aidl::{self, CallError, Connection, Parcel, Reader};
 use crate::hal::binder::strerror;
-use super::chip_hidl;
 use crate::{br_error, br_info};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};

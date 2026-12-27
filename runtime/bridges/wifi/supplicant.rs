@@ -1066,7 +1066,10 @@ enum OpenedBackend<A, H> {
     Hidl(H),
 }
 
-fn select_backend<A, H>(open_aidl: impl FnOnce() -> Option<A>, open_hidl: impl FnOnce() -> Option<H>) -> Option<OpenedBackend<A, H>> {
+fn select_backend<A, H>(
+    open_aidl: impl FnOnce() -> Option<A>,
+    open_hidl: impl FnOnce() -> Option<H>,
+) -> Option<OpenedBackend<A, H>> {
     if let Some(aidl) = open_aidl() {
         Some(OpenedBackend::Aidl(aidl))
     } else {
@@ -1185,10 +1188,13 @@ mod tests {
     fn backend_selection_prefers_aidl_and_falls_back_to_hidl() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let hidl_calls = AtomicUsize::new(0);
-        let selected = select_backend(|| Some("aidl"), || {
-            hidl_calls.fetch_add(1, Ordering::Relaxed);
-            Some("hidl")
-        });
+        let selected = select_backend(
+            || Some("aidl"),
+            || {
+                hidl_calls.fetch_add(1, Ordering::Relaxed);
+                Some("hidl")
+            },
+        );
         assert!(matches!(selected, Some(OpenedBackend::Aidl("aidl"))));
         assert_eq!(hidl_calls.load(Ordering::Relaxed), 0);
 

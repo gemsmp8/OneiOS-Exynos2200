@@ -97,9 +97,9 @@ impl Wifi {
             p.put_token(SERVICE_MANAGER);
             p.put_string(WIFI_15);
             p.put_string(DEFAULT);
-            let reply = binder.transact(0, SM_GET, &p, &NoObjects).map_err(|e| {
-                format!("hwservicemanager transaction: {}", binder::strerror(e))
-            })?;
+            let reply = binder
+                .transact(0, SM_GET, &p, &NoObjects)
+                .map_err(|e| format!("hwservicemanager transaction: {}", binder::strerror(e)))?;
             let found = (|| {
                 if let Some(status) = reply.status_code() {
                     return Err(status);
@@ -144,7 +144,11 @@ impl Wifi {
         let mut started = false;
         self.transact(self.service, WIFI_IS_STARTED, &p, |r| {
             started = r.bool();
-            if r.is_bad() { Err(-libc::EPROTO) } else { Ok(()) }
+            if r.is_bad() {
+                Err(-libc::EPROTO)
+            } else {
+                Ok(())
+            }
         })?;
         Ok(started)
     }
@@ -168,7 +172,11 @@ impl Wifi {
         self.transact(self.service, WIFI_GET_CHIP_IDS, &ids_parcel, |r| {
             read_wifi_status(r)?;
             ids = r.u32_vec(MAX_CHIPS).ok_or(-libc::EPROTO)?;
-            if r.is_bad() { Err(-libc::EPROTO) } else { Ok(()) }
+            if r.is_bad() {
+                Err(-libc::EPROTO)
+            } else {
+                Ok(())
+            }
         })?;
         let id = ids.first().copied().ok_or(-libc::ENOENT)?;
 
@@ -184,7 +192,11 @@ impl Wifi {
             }
             self.binder.acquire(handle)?;
             chip = Some(handle);
-            if r.is_bad() { Err(-libc::EPROTO) } else { Ok(()) }
+            if r.is_bad() {
+                Err(-libc::EPROTO)
+            } else {
+                Ok(())
+            }
         });
         if let Err(e) = got {
             if let Some(chip) = chip {
@@ -204,7 +216,11 @@ impl Wifi {
             self.transact(chip, CHIP_GET_STA_IFACE_NAMES, &p, |r| {
                 read_wifi_status(r)?;
                 names = r.string_vec(MAX_IFACES, MAX_IFNAME).ok_or(-libc::EPROTO)?;
-                if r.is_bad() { Err(-libc::EPROTO) } else { Ok(()) }
+                if r.is_bad() {
+                    Err(-libc::EPROTO)
+                } else {
+                    Ok(())
+                }
             })?;
             Ok(names)
         })();
@@ -221,7 +237,11 @@ impl Wifi {
                 read_wifi_status(r)?;
                 // The interface handle is intentionally unused: creation persists on the chip and nl80211 owns it.
                 let _ = r.handle().ok_or(-libc::ENOENT)?;
-                if r.is_bad() { Err(-libc::EPROTO) } else { Ok(()) }
+                if r.is_bad() {
+                    Err(-libc::EPROTO)
+                } else {
+                    Ok(())
+                }
             })
         })();
         self.binder.release(chip);
@@ -241,7 +261,11 @@ fn read_wifi_status(r: &mut HidlReader<'_>) -> Result<(), i32> {
     if r.is_bad() {
         return Err(-libc::EPROTO);
     }
-    if code == 0 { Ok(()) } else { Err(-libc::EIO) }
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(-libc::EIO)
+    }
 }
 
 /// Query the HIDL 1.5 service without changing chip state.
