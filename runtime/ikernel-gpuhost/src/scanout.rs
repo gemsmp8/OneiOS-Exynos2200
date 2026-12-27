@@ -454,7 +454,7 @@ impl CommitTrace {
 struct Held {
     sample: Option<Box<changes::Sample>>,
     buffer: u64,
-    frame_ns: u64,
+    frame_id: u64,
     image: ImageToken,
 }
 
@@ -762,7 +762,7 @@ impl Scanout {
             return Presented::Dropped;
         }
         let sample = s.compare.as_ref().and_then(|tx| changes::Sample::capture(*layout, dmabuf, tx));
-        s.held.insert(seq, Held { buffer: layout.id, frame_ns: swap_ns, image, sample });
+        s.held.insert(seq, Held { buffer: layout.id, frame_id: swap_ns, image, sample });
         s.frames += 1;
         let now = Instant::now();
         let since = *s.since.get_or_insert(now);
@@ -863,7 +863,7 @@ impl Scanout {
             }
             match s.held.remove(&p.seq) {
                 Some(held) if held.buffer == p.buffer || p.buffer == 0 => {
-                    crate::presentation_trace::record("scanout_released", held.frame_ns, (u64::from(p.seq) << 32) | p.buffer, false);
+                    crate::presentation_trace::record("scanout_released", held.frame_id, (u64::from(p.seq) << 32) | p.buffer, false);
                     s.released += 1;
                     let showing = s.showing;
                     if showing {

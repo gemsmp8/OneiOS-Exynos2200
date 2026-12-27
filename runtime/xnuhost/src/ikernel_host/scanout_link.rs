@@ -709,7 +709,7 @@ struct CachedBuffer {
 struct ShownFrame {
     buffer: u64,
     seq: u32,
-    frame_ns: u64,
+    frame_id: u64,
     shown_ns: u64,
     /// The original KMS descriptor. Even after an EBUSY retry observes completion, Qualcomm
     /// command mode needs this frame's own PP_DONE fence for RELEASED.
@@ -721,7 +721,7 @@ struct PendingFrame {
     transfer: u32,
     buffer: u64,
     seq: u32,
-    frame_ns: u64,
+    frame_id: u64,
     queued_ns: u64,
     acquire_fence: Option<OwnedFd>,
 }
@@ -862,8 +862,15 @@ impl Connection {
         Ok(())
     }
 
-    fn send_released(&self, buffer: u64, seq: u32, time_ns: u64, fence: Option<&OwnedFd>) -> std::io::Result<()> {
-        crate::presentation_trace::record("buffer_release", 0, (u64::from(seq) << 32) | buffer, false);
+    fn send_released(
+        &self,
+        buffer: u64,
+        seq: u32,
+        frame_id: u64,
+        time_ns: u64,
+        fence: Option<&OwnedFd>,
+    ) -> std::io::Result<()> {
+        crate::presentation_trace::record("buffer_release", frame_id, (u64::from(seq) << 32) | buffer, false);
         let pkt = Packet::released(buffer, seq, time_ns, fence.is_some());
         send_packet(self.fd.as_raw_fd(), &pkt, fence.map(|f| f.as_raw_fd()))
     }
@@ -890,14 +897,14 @@ impl Connection {
 
     fn release_all_held(&mut self, backend: &mut dyn ScanoutBackend) {
         if let Some(p) = self.pending.take() {
-            let _ = self.send_released(p.buffer, p.seq, 0, p.acquire_fence.as_ref());
+            let _ = self.send_released(p.buffer, p.seq, p.frame_id, 0, p.acquire_fence.as_ref());
         }
         let wait_fence = self.pending_out_fence().map(AsRawFd::as_raw_fd);
         if let Some(shown) = self.on_screen.take() {
             let restore_fence = backend.restore_with_fence(wait_fence);
             self.kms_owner.store(false, Ordering::Release);
             self.blank_fence = restore_fence.as_ref().and_then(|f| f.try_clone().ok());
-            let _ = self.send_released(shown.buffer, shown.seq, shown.shown_ns, restore_fence.as_ref());
+            let _ = self.send_released(shown.buffer, shown.seq, shown.frame_id, shown.shown_ns, restore_fence.as_ref());
             if let Some(fbuf) = self.forgotten_active.remove(&shown.buffer) {
                 self.retiring.push(RetiringBuffer { buf: fbuf, fence: restore_fence });
             }
@@ -920,7 +927,7 @@ impl Connection {
         let Some(p) = self.pending.take() else { return Ok(()) };
         if !showing {
             self.stats.dropped += 1;
-            self.send_released(p.buffer, p.seq, 0, p.acquire_fence.as_ref())?;
+            self.send_released(p.buffer, p.seq, p.frame_id, 0, p.acquire_fence.as_ref())?;
             return Ok(());
         }
         if let Some(ref bf) = self.blank_fence {
@@ -945,7 +952,7 @@ impl Connection {
             }
             _ => {
                 self.stats.dropped += 1;
-                self.send_released(p.buffer, p.seq, 0, p.acquire_fence.as_ref())?;
+                self.send_released(p.buffer, p.seq, p.frame_id, 0, p.acquire_fence.as_ref())?;
                 return Ok(());
             }
         };
@@ -957,7 +964,7 @@ impl Connection {
         let flip_started_ns = xh_core::time::monotonic_ns();
         crate::presentation_trace::record(
             "kms_flip_begin",
-            p.frame_ns,
+            p.frame_id,
             (u64::from(p.seq) << 32) | u64::from(fb_id),
             false,
         );
@@ -965,7 +972,7 @@ impl Connection {
         let flip_call_ns = xh_core::time::monotonic_ns().saturating_sub(flip_started_ns);
         crate::presentation_trace::record(
             "kms_flip_return",
-            p.frame_ns,
+            p.frame_id,
             (u64::from(p.seq) << 32) | flip_call_ns,
             false,
         );
@@ -994,7 +1001,7 @@ impl Connection {
                 let prev = self.on_screen.replace(ShownFrame {
                     buffer: p.buffer,
                     seq: p.seq,
-                    frame_ns: p.frame_ns,
+                    frame_id: p.frame_id,
                     shown_ns: now_ns,
                     out_fence,
                     fence_signaled: false,
@@ -1007,11 +1014,11 @@ impl Connection {
                     let release_fence = own_fence.as_ref().or_else(|| self.pending_out_fence());
                     crate::presentation_trace::record(
                         "release_fence_handoff",
-                        prev.frame_ns,
+                        prev.frame_id,
                         (u64::from(prev.seq) << 32) | u64::from(release_fence.is_some()),
                         false,
                     );
-                    self.send_released(prev.buffer, prev.seq, prev.shown_ns, release_fence)?;
+                    self.send_released(prev.buffer, prev.seq, prev.frame_id, prev.shown_ns, release_fence)?;
                     if let Some(fbuf) = self.forgotten_active.remove(&prev.buffer) {
                         let retire_fence = own_fence.or_else(|| self.pending_out_fence()?.try_clone().ok());
                         self.retiring.push(RetiringBuffer { buf: fbuf, fence: retire_fence });
@@ -1047,7 +1054,7 @@ impl Connection {
                     self.flip_err_logged = true;
                 }
                 self.stats.dropped += 1;
-                self.send_released(p.buffer, p.seq, 0, p.acquire_fence.as_ref())
+                self.send_released(p.buffer, p.seq, p.frame_id, 0, p.acquire_fence.as_ref())
             }
         }
     }
@@ -1211,7 +1218,7 @@ impl Connection {
                 if !showing {
                     // Reject/release frames arriving while the panel is blanked without queueing or flipping to KMS.
                     self.stats.dropped += 1;
-                    self.send_released(pkt.buffer, pkt.seq, 0, fd.as_ref())
+                    self.send_released(pkt.buffer, pkt.seq, pkt.time_ns, 0, fd.as_ref())
                         .map_err(|e| format!("send blanked RELEASED: {e}"))?;
                     return Ok(());
                 }
@@ -1221,12 +1228,12 @@ impl Connection {
                     transfer,
                     buffer: pkt.buffer,
                     seq: pkt.seq,
-                    frame_ns: pkt.time_ns,
+                    frame_id: pkt.time_ns,
                     queued_ns: xh_core::time::monotonic_ns(),
                     acquire_fence: fd,
                 }) {
                     self.stats.skipped += 1;
-                    self.send_released(old.buffer, old.seq, 0, old.acquire_fence.as_ref())
+                    self.send_released(old.buffer, old.seq, old.frame_id, 0, old.acquire_fence.as_ref())
                         .map_err(|e| format!("send mailbox RELEASED: {e}"))?;
                 }
                 if !self.waiting_busy {
@@ -1563,7 +1570,7 @@ fn receiver_main(
                             frame.fence_signaled = true;
                             crate::presentation_trace::record(
                                 "fence_complete",
-                                frame.frame_ns,
+                                frame.frame_id,
                                 u64::from(frame.seq),
                                 false,
                             );
@@ -1752,7 +1759,7 @@ fn receiver_main(
                         frame.fence_signaled = true;
                         crate::presentation_trace::record(
                             "fence_complete",
-                            frame.frame_ns,
+                            frame.frame_id,
                             u64::from(frame.seq),
                             false,
                         );
@@ -2552,7 +2559,7 @@ mod tests {
                 transfer: 0,
                 buffer: id,
                 seq: id as u32,
-                frame_ns: 0,
+                frame_id: 0,
                 queued_ns: xh_core::time::monotonic_ns(),
                 acquire_fence: None,
             });
