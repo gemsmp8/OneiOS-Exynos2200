@@ -1,0 +1,48 @@
+name: One-time HIDL Rust formatting
+on:
+  push:
+    branches:
+      - port/exynos2200-s22
+    paths:
+      - .github/workflows/format-hidl-once.yml
+permissions:
+  contents: write
+  actions: write
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: port/exynos2200-s22
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format Rust workspaces
+        run: |
+          cargo fmt --manifest-path runtime/Cargo.toml --all
+          cargo fmt --manifest-path tools/oneios-tool/Cargo.toml --all
+          git diff --check
+      - name: Commit formatting and trigger validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -u
+            git commit -m "wifi: format HIDL backends"
+            git push origin HEAD:port/exynos2200-s22
+          fi
+      - name: Dispatch Exynos validation
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: "exynos2200-port.yml",
+              ref: "port/exynos2200-s22"
+            });
