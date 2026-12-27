@@ -49,10 +49,10 @@ pub mod mem;
 pub mod motion;
 /// The pen digitizer.
 pub mod pen;
-#[path = "../../presentation_trace.rs"]
-mod presentation_trace;
 /// The perf: report.
 pub mod perf;
+#[path = "../../presentation_trace.rs"]
+mod presentation_trace;
 /// xnuhost --prop-wait: the OneOS stop loop's wait on Android's properties (docs/booter.md 2.9d)
 pub mod propwait;
 /// The guest's RAM held fixed.

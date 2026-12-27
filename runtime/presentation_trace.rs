@@ -59,7 +59,10 @@ pub fn record(name: &'static str, frame: u64, detail: u64, anchor: bool) {
     if let Some(gap_ns) = gap {
         eprintln!("presentation_trace gap_ns={gap_ns} trigger={name} frame_ns={frame} detail={detail}");
         for event in trace.ordered() {
-            eprintln!("presentation_trace ts_ns={} frame_ns={} event={} detail={}", event.ns, event.frame, event.name, event.detail);
+            eprintln!(
+                "presentation_trace ts_ns={} frame_ns={} event={} detail={}",
+                event.ns, event.frame, event.name, event.detail
+            );
         }
     }
 }
@@ -74,7 +77,10 @@ mod tests {
         assert_eq!(b.push(Event { ns: 1_000, frame: 41, name: "swap_end", detail: 0 }, true), None);
         assert_eq!(b.push(Event { ns: 2_000, frame: 41, name: "frame_delivery", detail: 7 }, false), None);
         assert_eq!(b.push(Event { ns: 500_001_000, frame: 42, name: "swap_end", detail: 0 }, true), None);
-        assert_eq!(b.push(Event { ns: 1_000_001_001, frame: 43, name: "swap_end", detail: 0 }, true), Some(500_000_001));
+        assert_eq!(
+            b.push(Event { ns: 1_000_001_001, frame: 43, name: "swap_end", detail: 0 }, true),
+            Some(500_000_001)
+        );
         let events: Vec<_> = b.ordered().collect();
         assert_eq!(events[0].frame, events[1].frame);
         assert_eq!(events[1].name, "frame_delivery");
