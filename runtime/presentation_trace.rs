@@ -26,7 +26,12 @@ struct Buffer {
 
 impl Buffer {
     const fn new() -> Self {
-        Self { events: [Event { ts_ns: 0, frame_id: 0, name: "", detail: 0 }; CAPACITY], len: 0, next: 0, last_anchor_ns: 0 }
+        Self {
+            events: [Event { ts_ns: 0, frame_id: 0, name: "", detail: 0 }; CAPACITY],
+            len: 0,
+            next: 0,
+            last_anchor_ns: 0,
+        }
     }
 
     fn push(&mut self, event: Event, anchor: bool) -> Option<u64> {
@@ -60,11 +65,19 @@ pub fn record(name: &'static str, frame_id: u64, detail: u64, anchor: bool) {
     let mut trace = TRACE.lock().unwrap_or_else(|e| e.into_inner());
     let gap = trace.push(Event { ts_ns: ns, frame_id, name, detail }, anchor);
     if let Some(gap_ns) = gap {
-        eprintln!("presentation_trace scope=process_local pid={} gap_ns={gap_ns} trigger={name} frame_id={} detail={detail}", unsafe { libc::getpid() }, if frame_id == 0 { "uncorrelated".to_owned() } else { frame_id.to_string() });
+        eprintln!(
+            "presentation_trace scope=process_local pid={} gap_ns={gap_ns} trigger={name} frame_id={} detail={detail}",
+            unsafe { libc::getpid() },
+            if frame_id == 0 { "uncorrelated".to_owned() } else { frame_id.to_string() }
+        );
         for event in trace.ordered() {
             eprintln!(
                 "presentation_trace scope=process_local pid={} ts_ns={} frame_id={} event={} detail={}",
-                unsafe { libc::getpid() }, event.ts_ns, if event.frame_id == 0 { "uncorrelated".to_owned() } else { event.frame_id.to_string() }, event.name, event.detail
+                unsafe { libc::getpid() },
+                event.ts_ns,
+                if event.frame_id == 0 { "uncorrelated".to_owned() } else { event.frame_id.to_string() },
+                event.name,
+                event.detail
             );
         }
     }
