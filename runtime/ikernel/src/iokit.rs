@@ -3579,7 +3579,7 @@ fn swap_note(swap: &Swap, surface_id: u32, layout: iosurface::Props, result: Swa
     drop(hold);
     let fourcc = layout.pixel_format.to_be_bytes().map(|c| if c.is_ascii_graphic() { c } else { b'.' });
     logf!(
-        "framebuffer: swaps parsed %llu, swap %u surface %u fourcc %.4s (0x%08x) plane_count %u, waits %u+%u unresolved, signals %u+%u unresolved, %u not ports, GPU presents %llu attempted %llu ok %llu failed, IDFB %llu publications, %llu coalesced, queue %llu max-us, present %llu max-us, SwapBegin %llu paced %llu timed out, SwapEnd %llu >12.5ms, %llu max-us",
+        "framebuffer: swaps parsed %llu, swap %u surface %u fourcc %.4s (0x%08x) plane_count %u, waits %u+%u unresolved, signals %u+%u unresolved, %u not ports, GPU presents %llu attempted %llu ok %llu failed, IDFB %llu publications, %llu coalesced, queue %llu max-us, present %llu max-us, SwapBegin %llu paced %llu timed out, eligible SwapEnd gaps %llu >12.5ms, %llu max-us",
         parsed as c_ulonglong,
         swap.id,
         surface_id,

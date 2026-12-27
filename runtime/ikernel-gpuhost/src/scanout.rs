@@ -440,7 +440,7 @@ impl CommitTrace {
         // Absolute first stamp per batch. Subtract after converting so that
         // rounding never accumulates and gaps between batches are recoverable.
         let mut line = String::with_capacity(48 + self.len * 7);
-        write!(line, "the scanout: KMS us {}", self.us[0]).unwrap();
+        write!(line, "the scanout: accepted KMS flip us {}", self.us[0]).unwrap();
         let mut separator = " +";
         for pair in self.us[..self.len].windows(2) {
             write!(line, "{separator}{}", pair[1] - pair[0]).unwrap();
@@ -935,9 +935,9 @@ mod tests {
         assert_eq!(
             lines.into_inner(),
             [
-                "the scanout: KMS us 1000000 +8333,8334,2983333",
-                "the scanout: KMS us 5000000",
-                "the scanout: KMS us 4500000",
+                "the scanout: accepted KMS flip us 1000000 +8333,8334,2983333",
+                "the scanout: accepted KMS flip us 5000000",
+                "the scanout: accepted KMS flip us 4500000",
             ]
         );
     }
@@ -955,7 +955,7 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[0].len() < 1900);
         assert_eq!(lines[0].split_once(" +").unwrap().1.split(',').count(), 127);
-        assert_eq!(lines[1], "the scanout: KMS us 516000");
+        assert_eq!(lines[1], "the scanout: accepted KMS flip us 516000");
     }
 
     #[test]

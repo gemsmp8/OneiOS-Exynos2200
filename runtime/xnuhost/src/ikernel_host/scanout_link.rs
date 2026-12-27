@@ -720,6 +720,7 @@ struct PendingFrame {
     transfer: u32,
     buffer: u64,
     seq: u32,
+    queued_ns: u64,
     acquire_fence: Option<OwnedFd>,
 }
 
@@ -735,9 +736,20 @@ struct ScanoutStats {
     skipped: u32,
     dropped: u32,
     ebusy: u32,
+    max_flip_call_ns: u64,
+    max_pending_age_ns: u64,
+    max_busy_retry_ns: u64,
 }
 
 impl ScanoutStats {
+    fn record_timing(&mut self, flip_call_ns: u64, pending_age_ns: u64, busy_retry_ns: Option<u64>) {
+        self.max_flip_call_ns = self.max_flip_call_ns.max(flip_call_ns);
+        self.max_pending_age_ns = self.max_pending_age_ns.max(pending_age_ns);
+        if let Some(ns) = busy_retry_ns {
+            self.max_busy_retry_ns = self.max_busy_retry_ns.max(ns);
+        }
+    }
+
     fn maybe_log(&mut self, control: Option<&ControlReporter>) {
         let now = xh_core::time::monotonic_ns();
         if self.since_ns == 0 {
@@ -745,10 +757,12 @@ impl ScanoutStats {
             return;
         }
         if now.saturating_sub(self.since_ns) >= 10_000_000_000 {
-            if self.flipped > 0 || self.skipped > 0 || self.dropped > 0 {
+            if self.flipped > 0 || self.skipped > 0 || self.dropped > 0 || self.ebusy > 0 {
                 let line = format!(
-                    "ikernel: scanout: {} frames flipped ({} skipped, {} dropped, {} ebusy) in 10 s",
-                    self.flipped, self.skipped, self.dropped, self.ebusy
+                    "ikernel: scanout: {} frames flipped ({} skipped, {} dropped, {} ebusy) in 10 s; max flip-call {} us, pending-age {} us, EBUSY-retry {} us",
+                    self.flipped, self.skipped, self.dropped, self.ebusy,
+                    self.max_flip_call_ns / 1000, self.max_pending_age_ns / 1000,
+                    self.max_busy_retry_ns / 1000
                 );
                 logi!("{}", line);
                 if let Some(c) = control {
@@ -809,6 +823,7 @@ struct Connection {
     /// While unsignaled, the first post-unlock frame waits in `pending` until this blank boundary retires.
     blank_fence: Option<OwnedFd>,
     waiting_busy: bool,
+    busy_since_ns: Option<u64>,
     flip_err_logged: bool,
     stats: ScanoutStats,
     kms_owner: Arc<AtomicBool>,
@@ -830,6 +845,7 @@ impl Connection {
             pending: None,
             blank_fence: None,
             waiting_busy: false,
+            busy_since_ns: None,
             flip_err_logged: false,
             stats: ScanoutStats::default(),
             kms_owner,
@@ -935,13 +951,18 @@ impl Connection {
         if self.on_screen.is_none() {
             self.kms_owner.store(true, Ordering::Release);
         }
-        match backend.flip(fb_id, p.acquire_fence.as_ref().map(|f| f.as_raw_fd()), p.transfer) {
+        let flip_started_ns = xh_core::time::monotonic_ns();
+        let flip_result = backend.flip(fb_id, p.acquire_fence.as_ref().map(|f| f.as_raw_fd()), p.transfer);
+        let flip_call_ns = xh_core::time::monotonic_ns().saturating_sub(flip_started_ns);
+        match flip_result {
             Ok(out_fence) => {
                 // Close acquire fence after commit (dropped with `p`).
                 drop(p.acquire_fence);
                 self.waiting_busy = false;
                 self.flip_err_logged = false;
                 let now_ns = xh_core::time::monotonic_ns();
+                let busy_retry_ns = self.busy_since_ns.take().map(|t| now_ns.saturating_sub(t));
+                self.stats.record_timing(flip_call_ns, now_ns.saturating_sub(p.queued_ns), busy_retry_ns);
                 self.stats.flipped += 1;
                 self.kms_owner.store(true, Ordering::Release);
                 ready.notify_once();
@@ -979,15 +1000,19 @@ impl Connection {
                 Ok(())
             }
             Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
+                self.stats.record_timing(flip_call_ns, xh_core::time::monotonic_ns().saturating_sub(p.queued_ns), None);
                 if self.on_screen.is_none() {
                     self.kms_owner.store(false, Ordering::Release);
                 }
                 self.stats.ebusy += 1;
+                self.busy_since_ns.get_or_insert_with(xh_core::time::monotonic_ns);
                 self.pending = Some(p);
                 self.waiting_busy = true;
+                self.stats.maybe_log(ready.control.as_ref());
                 Ok(())
             }
             Err(e) => {
+                self.stats.record_timing(flip_call_ns, xh_core::time::monotonic_ns().saturating_sub(p.queued_ns), None);
                 if self.on_screen.is_none() {
                     self.kms_owner.store(false, Ordering::Release);
                 }
@@ -1165,7 +1190,7 @@ impl Connection {
                 // Mailbox: if an older frame is still waiting to commit, skip and release it immediately with its
                 // own acquire fence so the GPU host never overwrites an in-progress draw.
                 if let Some(old) =
-                    self.pending.replace(PendingFrame { transfer, buffer: pkt.buffer, seq: pkt.seq, acquire_fence: fd })
+                    self.pending.replace(PendingFrame { transfer, buffer: pkt.buffer, seq: pkt.seq, queued_ns: xh_core::time::monotonic_ns(), acquire_fence: fd })
                 {
                     self.stats.skipped += 1;
                     self.send_released(old.buffer, old.seq, 0, old.acquire_fence.as_ref())
@@ -1715,6 +1740,17 @@ fn receiver_main(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scanout_timing_diagnostics_keep_independent_maxima() {
+        let mut stats = ScanoutStats::default();
+        stats.record_timing(2_000, 8_000, None);
+        stats.record_timing(36_000_000_000, 36_100_000_000, Some(36_050_000_000));
+        stats.record_timing(1_000, 9_000, Some(4_000));
+        assert_eq!(stats.max_flip_call_ns, 36_000_000_000);
+        assert_eq!(stats.max_pending_age_ns, 36_100_000_000);
+        assert_eq!(stats.max_busy_retry_ns, 36_050_000_000);
+    }
 
     #[test]
     fn scanout_thread_sched_readback_line() {
@@ -2467,7 +2503,7 @@ mod tests {
             let dmabuf = dummy_fd();
             let fb = backend.import_buffer(dmabuf.as_raw_fd(), 10, 10, 40, 0, u32::from_le_bytes(*b"AB24"), 0).unwrap();
             c.buffers.insert(id, CachedBuffer { fb, _dmabuf: dmabuf });
-            c.pending = Some(PendingFrame { transfer: 0, buffer: id, seq: id as u32, acquire_fence: None });
+            c.pending = Some(PendingFrame { transfer: 0, buffer: id, seq: id as u32, queued_ns: xh_core::time::monotonic_ns(), acquire_fence: None });
             c.try_commit_pending(&mut *backend, true, &mut ready).unwrap();
             if id == 1 {
                 assert_eq!(c.on_screen.as_ref().unwrap().out_fence.as_ref().unwrap().as_raw_fd(), original);

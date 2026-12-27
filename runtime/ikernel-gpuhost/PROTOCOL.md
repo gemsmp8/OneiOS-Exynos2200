@@ -169,7 +169,7 @@ or zero for a skipped frame. This measures software commit timing. Optical laten
 separate measurements.
 
 The GPU host logs compact batches of successful commits while the panel is showing. In
-`the scanout: KMS us 1000000 +8333,8334` the first stamp is absolute in monotonic microseconds.
+`the scanout: accepted KMS flip us 1000000 +8333,8334` the first stamp is absolute in monotonic microseconds. These are timestamps immediately after successful flip calls; their intervals measure time between accepted submissions, not the duration of a KMS ioctl or fence wait.
 Adding the deltas gives 1008333 and 1016667. A single stamp has no suffix. Batches are disjoint,
 so include the gap between consecutive batches. The link reader flushes after a second of commit
 time, at 128 stamps, on a panel transition or when the link closes. Allow for the replacing frame
