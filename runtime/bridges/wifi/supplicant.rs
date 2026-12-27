@@ -1099,7 +1099,7 @@ impl Supplicant {
                 // A failed AIDL attempt closes its callback. Re-enable the shared receiver before HIDL registration.
                 shared.quiet.store(false, Ordering::Relaxed);
                 shared.lock().dead = true;
-                hidl_backend::HidlSupplicant::open(ifname, wait_ms, shared)
+                hidl_backend::HidlSupplicant::open(ifname, wait_ms, shared.clone())
             },
         ) {
             Some(OpenedBackend::Aidl(aidl)) => {
