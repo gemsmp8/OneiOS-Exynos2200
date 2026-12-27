@@ -1189,9 +1189,13 @@ impl Connection {
                 }
                 // Mailbox: if an older frame is still waiting to commit, skip and release it immediately with its
                 // own acquire fence so the GPU host never overwrites an in-progress draw.
-                if let Some(old) =
-                    self.pending.replace(PendingFrame { transfer, buffer: pkt.buffer, seq: pkt.seq, queued_ns: xh_core::time::monotonic_ns(), acquire_fence: fd })
-                {
+                if let Some(old) = self.pending.replace(PendingFrame {
+                    transfer,
+                    buffer: pkt.buffer,
+                    seq: pkt.seq,
+                    queued_ns: xh_core::time::monotonic_ns(),
+                    acquire_fence: fd,
+                }) {
                     self.stats.skipped += 1;
                     self.send_released(old.buffer, old.seq, 0, old.acquire_fence.as_ref())
                         .map_err(|e| format!("send mailbox RELEASED: {e}"))?;
@@ -2503,7 +2507,13 @@ mod tests {
             let dmabuf = dummy_fd();
             let fb = backend.import_buffer(dmabuf.as_raw_fd(), 10, 10, 40, 0, u32::from_le_bytes(*b"AB24"), 0).unwrap();
             c.buffers.insert(id, CachedBuffer { fb, _dmabuf: dmabuf });
-            c.pending = Some(PendingFrame { transfer: 0, buffer: id, seq: id as u32, queued_ns: xh_core::time::monotonic_ns(), acquire_fence: None });
+            c.pending = Some(PendingFrame {
+                transfer: 0,
+                buffer: id,
+                seq: id as u32,
+                queued_ns: xh_core::time::monotonic_ns(),
+                acquire_fence: None,
+            });
             c.try_commit_pending(&mut *backend, true, &mut ready).unwrap();
             if id == 1 {
                 assert_eq!(c.on_screen.as_ref().unwrap().out_fence.as_ref().unwrap().as_raw_fd(), original);
