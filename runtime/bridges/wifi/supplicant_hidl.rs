@@ -2,8 +2,8 @@
 //! HIDL 1.x transport for the Wi-Fi supplicant. Methods shared with the AIDL backend are exposed through
 //! `super::Supplicant`; callback messages are translated to the existing `SupEvent` state machine.
 
-use super::proto::OwJoin;
-use super::{plan_join, JoinState, Shared, Status, SupEvent, DEATH_COOKIE, KM_NONE, KM_OWE};
+use super::super::proto::OwJoin;
+use super::{plan_join, Shared, Status, SupEvent, DEATH_COOKIE, GC_CCMP, GC_TKIP, KM_NONE, KM_OWE, PC_CCMP, PC_TKIP};
 use crate::hal::binder::{self, Binder, Commands, Handler, Incoming, Looper};
 use crate::hal::hidl::{self, HidlParcel, HidlReader};
 use crate::{br_error, br_info};
