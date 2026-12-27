@@ -4,22 +4,21 @@
 //! does not exist, and the bridge used to say so and give iOS no network device. This starts the chip itself through
 //! the same HAL the framework and wificond use, so the rest of the bridge finds its wlan0 as usual.
 //!
-//! android.hardware.wifi.IWifi/default, stable AIDL version 1 (the phone's VINTF manifest names V1;
-//! `android.hardware.wifi-service`, in the vendor domain). What a session does, as the framework does:
+//! stable AIDL android.hardware.wifi.IWifi/default first, then HIDL
+//! android.hardware.wifi@1.5::IWifi/default through hwservicemanager when AIDL is unavailable. The HIDL service uses
+//! its inherited 1.0 calls for start/stop and chip discovery. What a session does, as the framework does:
 //!   1. IWifi.isStarted(); when false, IWifi.start() (the HAL loads the driver and the firmware, which takes seconds)
 //!   2. wait for the station interface the driver registers (wlan0) -- the driver creates it at load on this phone
 //!   3. when the chip has no station interface at all, IWifiChip.createStaIface() and wait again
 //!   4. at the return, IWifi.stop() -- but only when this session started it, so One UI's own Wi-Fi is left alone
 //!
-//! The codes are the place of each method in the frozen version 1 .aidl files (the first is 1); a newer version of
-//! the interface only appends its methods, so these stay its own. The descriptors and the parcels are checked byte
-//! for byte in the tests, and the flow against a fake HAL in another process on a real binder driver
-//! (`tests/test_aidl_binder.rs`). Not run on the phone yet: the SELinux domain must be allowed to call
-//! hal_wifi_default (a denial is logged and the session carries on as before this file).
+//! The AIDL codes are from the frozen version 1 .aidl files. HIDL transaction codes and parcel decoders have
+//! hardware-independent unit coverage in `chip_hidl.rs`, `supplicant_hidl.rs` and `hal/hidl.rs`.
 //! C: wifi/chip.h, wifi/chip.c.
 
 use crate::hal::aidl::{self, CallError, Connection, Parcel, Reader};
 use crate::hal::binder::strerror;
+use super::chip_hidl;
 use crate::{br_error, br_info};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -127,16 +126,26 @@ fn find(conn: &Connection, wait_ms: u32) -> Result<u32, CallError> {
 
 /// The chip's state and station interfaces, without changing anything: `wifictl chip` beside One UI and the log.
 pub struct Status {
+    pub backend: Backend,
     pub version: i32,
     pub started: bool,
     pub interfaces: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    Aidl,
+    Hidl15,
+}
+
 impl Status {
     pub fn text(&self) -> String {
         format!(
-            "IWifi v{}: {}, station interface(s): {}",
-            self.version,
+            "{}: {}, station interface(s): {}",
+            match self.backend {
+                Backend::Aidl => format!("IWifi v{}", self.version),
+                Backend::Hidl15 => "HIDL IWifi 1.5".to_owned(),
+            },
             if self.started { "started" } else { "stopped" },
             if self.interfaces.is_empty() { "none".to_owned() } else { self.interfaces.join(", ") }
         )
@@ -197,14 +206,27 @@ pub fn status(wait_ms: u32) -> Option<Status> {
     let (conn, service) = match attach(wait_ms) {
         Ok(v) => v,
         Err(e) => {
-            br_error!("wifi: {e}");
-            return None;
+            return match chip_hidl::status(wait_ms) {
+                Ok(status) => {
+                    br_info!("wifi: selected HIDL IWifi 1.5 because the AIDL service is unavailable ({e})");
+                    Some(Status {
+                        backend: Backend::Hidl15,
+                        version: chip_hidl::HIDL_VERSION,
+                        started: status.started,
+                        interfaces: status.interfaces,
+                    })
+                }
+                Err(hidl) => {
+                    br_error!("wifi: AIDL IWifi unavailable ({e}); HIDL IWifi unavailable ({hidl})");
+                    None
+                }
+            };
         }
     };
     let looked: Result<Status, String> = (|| {
         let version = version(&conn, service)?;
         let started = is_started(&conn, service)?;
-        Ok(Status { version, started, interfaces: interfaces(&conn, service) })
+        Ok(Status { backend: Backend::Aidl, version, started, interfaces: interfaces(&conn, service) })
     })();
     conn.release(service);
     match looked {
@@ -227,7 +249,11 @@ pub fn ensure(name: &str, wait_ms: u32, present: impl Fn() -> bool) -> bool {
     let (conn, service) = match attach(wait_ms.min(START_MS)) {
         Ok(v) => v,
         Err(e) => {
-            br_error!("wifi: no {name}: {e}");
+            if chip_hidl::ensure(name, wait_ms, &present) {
+                br_info!("wifi: selected HIDL IWifi 1.5 because the AIDL service is unavailable ({e})");
+                return true;
+            }
+            br_error!("wifi: no {name}: AIDL IWifi unavailable ({e})");
             return false;
         }
     };
@@ -331,24 +357,34 @@ fn create_sta(conn: &Connection, service: u32) -> bool {
 pub fn give_back() {
     let chip = {
         let mut slot = lock();
-        match slot.take() {
-            Some(chip) => chip,
-            None => return,
-        }
+        slot.take()
     };
-    if chip.started {
-        match chip.conn.call_void(chip.service, WIFI_STOP, &parcel_empty(WIFI_IWIFI)) {
-            Ok(()) => br_info!("wifi: the chip was started for the session (One UI's Wi-Fi was off): stopped again"),
-            Err(e) => br_error!("wifi: IWifi.stop: {} (the chip stays started; One UI's switch turns it off)", why(e)),
+    if let Some(chip) = chip {
+        if chip.started {
+            match chip.conn.call_void(chip.service, WIFI_STOP, &parcel_empty(WIFI_IWIFI)) {
+                Ok(()) => {
+                    br_info!("wifi: the chip was started for the session (One UI's Wi-Fi was off): stopped again")
+                }
+                Err(e) => {
+                    br_error!("wifi: IWifi.stop: {} (the chip stays started; One UI's switch turns it off)", why(e))
+                }
+            }
         }
+        chip.conn.release(chip.service);
     }
-    chip.conn.release(chip.service);
+    chip_hidl::give_back();
 }
 
 /// `wifictl chip stop`: the chip stopped through its HAL, whoever started it (for a session that was killed: the
 /// normal return does this itself). The state after it is One UI's Wi-Fi off, its driver unloaded.
 pub fn stop(wait_ms: u32) -> Result<(), String> {
-    let (conn, service) = attach(wait_ms)?;
+    let (conn, service) = match attach(wait_ms) {
+        Ok(value) => value,
+        Err(aidl) => {
+            return chip_hidl::stop(wait_ms)
+                .map_err(|hidl| format!("AIDL IWifi unavailable ({aidl}); HIDL IWifi unavailable ({hidl})"));
+        }
+    };
     version(&conn, service)?;
     let started = is_started(&conn, service)?;
     if started {

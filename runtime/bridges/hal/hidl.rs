@@ -197,6 +197,22 @@ impl<'a> HidlParcel<'a> {
             self.data[at..at + 4].copy_from_slice(&value.to_ne_bytes());
         }
     }
+    /// An inline `uint32_t`.
+    pub fn put_u32(&mut self, value: u32) {
+        self.put_i32(value as i32);
+    }
+    /// An inline HIDL bool (`uint8_t`).
+    pub fn put_bool(&mut self, value: bool) {
+        if let Some(at) = self.reserve(1) {
+            self.data[at] = u8::from(value);
+        }
+    }
+    /// An inline fixed-size array (HIDL aligns its next top-level field to four bytes).
+    pub fn put_fixed_bytes(&mut self, bytes: &[u8]) {
+        if let Some(at) = self.reserve(bytes.len()) {
+            self.data[at..at + bytes.len()].copy_from_slice(bytes);
+        }
+    }
 
     fn put_object(&mut self, object: &[u8]) -> usize {
         if self.offsets.len() == PARCEL_OBJECTS {
@@ -247,6 +263,10 @@ impl<'a> HidlParcel<'a> {
     /// hidl_vec<uint8_t>
     pub fn put_bytes(&mut self, bytes: &'a [u8]) {
         self.put_ref(bytes.as_ptr() as u64, bytes.len() as u32, bytes.len());
+    }
+    /// hidl_vec<uint32_t>.
+    pub fn put_u32_vec(&mut self, values: &'a [u32]) {
+        self.put_ref(values.as_ptr() as u64, values.len() as u32, values.len() * 4);
     }
     /// hidl_vec<hidl_string>: the vector's ref, its array of refs embedded in it, each string embedded in the array.
     pub fn put_string_vec(&mut self, texts: &[&'a CStr]) {
@@ -333,6 +353,7 @@ impl<'a> HidlReader<'a> {
     }
 
     pub fn i32(&mut self) -> i32 {
+        self.position = self.position.saturating_add(3) & !3;
         if self.bad || self.data.len() < 4 || self.position > self.data.len() - 4 {
             self.bad = true;
             return 0;
@@ -340,6 +361,55 @@ impl<'a> HidlReader<'a> {
         let v = ne::u32(self.data, self.position) as i32;
         self.position += 4;
         v
+    }
+
+    /// An inline little-endian `uint32_t`.
+    pub fn u32(&mut self) -> u32 {
+        self.i32() as u32
+    }
+
+    /// One byte from a HIDL primitive (for example `bool`, `uint8_t`, or the first byte of a fixed array).
+    pub fn u8(&mut self) -> u8 {
+        if self.bad || self.position >= self.data.len() {
+            self.bad = true;
+            return 0;
+        }
+        let value = self.data[self.position];
+        self.position += 1;
+        value
+    }
+
+    /// A HIDL bool. Values other than 0 and 1 are malformed.
+    pub fn bool(&mut self) -> bool {
+        let value = self.u8();
+        let aligned = (self.position + 3) & !3;
+        if aligned > self.data.len() {
+            self.bad = true;
+            return false;
+        }
+        self.position = aligned;
+        if value > 1 {
+            self.bad = true;
+            false
+        } else {
+            value != 0
+        }
+    }
+
+    /// A fixed-size inline array, such as a six-byte MAC address, padded to the next four-byte field boundary.
+    pub fn fixed_bytes<const N: usize>(&mut self) -> Option<[u8; N]> {
+        if self.bad || N > self.data.len() || self.position > self.data.len() - N {
+            self.bad = true;
+            return None;
+        }
+        let value = self.data[self.position..self.position + N].try_into().ok()?;
+        let aligned = (self.position + N + 3) & !3;
+        if aligned > self.data.len() {
+            self.bad = true;
+            return None;
+        }
+        self.position = aligned;
+        Some(value)
     }
 
     /// The object at the read position, which must be the next in the offsets list.
@@ -356,6 +426,149 @@ impl<'a> HidlReader<'a> {
                 None
             }
         }
+    }
+
+    /// The next HIDL string, with a byte limit. `None` also marks a malformed parcel.
+    pub fn string(&mut self, max_bytes: usize) -> Option<String> {
+        let parent_index = self.next_object as u64;
+        let top = BufferObject::parse(self.next_object(BUFFER_OBJECT)?);
+        let child = BufferObject::parse(self.next_object(BUFFER_OBJECT)?);
+        if top.kind != TYPE_PTR
+            || child.kind != TYPE_PTR
+            || top.length != HIDL_REF as u64
+            || top.buffer == 0
+            || child.flags & BUFFER_HAS_PARENT == 0
+            || child.parent != parent_index
+            || child.parent_offset != 0
+        {
+            self.bad = true;
+            return None;
+        }
+        // SAFETY: top.buffer is a HIDL_REF-sized object delivered with the parcel.
+        let reference = unsafe { std::slice::from_raw_parts(top.buffer as *const u8, HIDL_REF) };
+        let (pointer, size) = (ne::u64(reference, 0), ne::u32(reference, 8) as usize);
+        if size > max_bytes || child.length != (size + 1) as u64 || pointer == 0 || pointer != child.buffer {
+            self.bad = true;
+            return None;
+        }
+        // SAFETY: the matching child buffer is part of the HIDL transaction and includes the terminating NUL.
+        let bytes = unsafe { std::slice::from_raw_parts(pointer as *const u8, size + 1) };
+        if bytes.last() != Some(&0) || bytes[..size].contains(&0) {
+            self.bad = true;
+            return None;
+        }
+        match std::str::from_utf8(&bytes[..size]) {
+            Ok(text) => Some(text.to_owned()),
+            Err(_) => {
+                self.bad = true;
+                None
+            }
+        }
+    }
+
+    /// The next HIDL vector of strings, bounded by item count and string byte length.
+    pub fn string_vec(&mut self, max_items: usize, max_bytes: usize) -> Option<Vec<String>> {
+        let parent_index = self.next_object as u64;
+        let top = BufferObject::parse(self.next_object(BUFFER_OBJECT)?);
+        let child = BufferObject::parse(self.next_object(BUFFER_OBJECT)?);
+        if top.kind != TYPE_PTR
+            || child.kind != TYPE_PTR
+            || top.length != HIDL_REF as u64
+            || top.buffer == 0
+            || child.flags & BUFFER_HAS_PARENT == 0
+            || child.parent != parent_index
+            || child.parent_offset != 0
+        {
+            self.bad = true;
+            return None;
+        }
+        // SAFETY: top.buffer is a HIDL_REF-sized object delivered with the parcel.
+        let reference = unsafe { std::slice::from_raw_parts(top.buffer as *const u8, HIDL_REF) };
+        let (array, count) = (ne::u64(reference, 0), ne::u32(reference, 8) as usize);
+        let Some(array_size) = count.checked_mul(HIDL_REF) else {
+            self.bad = true;
+            return None;
+        };
+        if count > max_items
+            || child.length as usize != array_size
+            || (count != 0 && (array == 0 || array != child.buffer))
+        {
+            self.bad = true;
+            return None;
+        }
+        let mut strings = Vec::with_capacity(count);
+        for index in 0..count {
+            let at = index * HIDL_REF;
+            // SAFETY: the array buffer has `count * HIDL_REF` bytes, checked above.
+            let item_ref = unsafe { std::slice::from_raw_parts(array as *const u8, array_size) };
+            let item_ref = &item_ref[at..at + HIDL_REF];
+            let (pointer, size) = (ne::u64(item_ref, 0), ne::u32(item_ref, 8) as usize);
+            let text = BufferObject::parse(self.next_object(BUFFER_OBJECT)?);
+            if size > max_bytes
+                || text.kind != TYPE_PTR
+                || text.flags & BUFFER_HAS_PARENT == 0
+                || text.parent != parent_index + 1
+                || text.parent_offset != at as u64
+                || text.length != (size + 1) as u64
+                || pointer == 0
+                || pointer != text.buffer
+            {
+                self.bad = true;
+                return None;
+            }
+            // SAFETY: text.buffer points at its size+NUL bytes supplied by this transaction.
+            let bytes = unsafe { std::slice::from_raw_parts(pointer as *const u8, size + 1) };
+            if bytes.last() != Some(&0) || bytes[..size].contains(&0) {
+                self.bad = true;
+                return None;
+            }
+            match std::str::from_utf8(&bytes[..size]) {
+                Ok(text) => strings.push(text.to_owned()),
+                Err(_) => {
+                    self.bad = true;
+                    return None;
+                }
+            }
+        }
+        Some(strings)
+    }
+
+    /// The next HIDL vector of `uint32_t` values, bounded by item count.
+    pub fn u32_vec(&mut self, max_items: usize) -> Option<Vec<u32>> {
+        let parent_index = self.next_object as u64;
+        let top = BufferObject::parse(self.next_object(BUFFER_OBJECT)?);
+        let child = BufferObject::parse(self.next_object(BUFFER_OBJECT)?);
+        if top.kind != TYPE_PTR
+            || child.kind != TYPE_PTR
+            || top.length != HIDL_REF as u64
+            || top.buffer == 0
+            || child.flags & BUFFER_HAS_PARENT == 0
+            || child.parent != parent_index
+            || child.parent_offset != 0
+        {
+            self.bad = true;
+            return None;
+        }
+        // SAFETY: top.buffer is a HIDL_REF-sized object delivered with the parcel.
+        let reference = unsafe { std::slice::from_raw_parts(top.buffer as *const u8, HIDL_REF) };
+        let (values, count) = (ne::u64(reference, 0), ne::u32(reference, 8) as usize);
+        let Some(byte_count) = count.checked_mul(4) else {
+            self.bad = true;
+            return None;
+        };
+        if count > max_items
+            || child.length as usize != byte_count
+            || (count != 0 && (values == 0 || values != child.buffer))
+        {
+            self.bad = true;
+            return None;
+        }
+        if count == 0 {
+            return Some(Vec::new());
+        }
+        // SAFETY: the matching child buffer is part of the HIDL transaction and contains count uint32_t values.
+        let bytes = unsafe { std::slice::from_raw_parts(values as *const u8, byte_count) };
+        Some(bytes.chunks_exact(4).map(|v| ne::u32(v, 0)).collect())
     }
 
     /// The next hidl_vec<uint8_t>: its bytes. None (and bad) on a malformed parcel.
@@ -377,7 +590,7 @@ impl<'a> HidlReader<'a> {
         // SAFETY: top.buffer is a buffer of HIDL_REF bytes the parcel carries (HidlReader::new's contract).
         let r = unsafe { std::slice::from_raw_parts(top.buffer as *const u8, HIDL_REF) };
         let (pointer, size) = (ne::u64(r, 0), ne::u32(r, 8));
-        if size as u64 != child.length || (size != 0 && pointer != child.buffer) {
+        if size as u64 != child.length || (size != 0 && (pointer == 0 || pointer != child.buffer)) {
             self.bad = true;
             return None;
         }
@@ -392,5 +605,87 @@ impl<'a> HidlReader<'a> {
     pub fn handle(&mut self) -> Option<u32> {
         let o = super::aidl::FlatObject::parse(self.next_object(FLAT_OBJECT)?);
         (o.kind == TYPE_HANDLE).then_some(o.binder_or_handle as u32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_hidl_scalars_and_fixed_bytes() {
+        let mut p = HidlParcel::new();
+        p.put_i32(-7);
+        p.put_u32(0x1234_5678);
+        p.put_bool(true);
+        p.put_bool(false);
+        let bytes = [1, 2, 3, 4, 5, 6];
+        p.put_bytes(&bytes);
+        let mut r = p.reader();
+        assert_eq!(r.i32(), -7);
+        assert_eq!(r.u32(), 0x1234_5678);
+        assert!(r.bool());
+        assert!(!r.bool());
+        assert_eq!(r.bytes(), Some(&[1, 2, 3, 4, 5, 6][..]));
+        assert!(!r.is_bad());
+
+        let raw = [9, 8, 7, 6, 5, 4];
+        let mut p = HidlParcel::new();
+        p.put_fixed_bytes(&raw);
+        p.put_u32(0x0a0b_0c0d);
+        let mut r = p.reader();
+        assert_eq!(r.fixed_bytes::<6>(), Some(raw));
+        assert_eq!(r.u32(), 0x0a0b_0c0d); // scalar starts at the next four-byte boundary
+        assert!(!r.is_bad());
+
+        let raw32 = [11u8; 32];
+        let mut p = HidlParcel::new();
+        p.put_fixed_bytes(&raw32);
+        let mut r = p.reader();
+        assert_eq!(r.fixed_bytes::<32>(), Some(raw32));
+        assert!(!r.is_bad());
+    }
+
+    #[test]
+    fn reads_bounded_hidl_strings_and_vectors() {
+        let mut p = HidlParcel::new();
+        p.put_string(c"wifi");
+        let names = [c"wlan0", c"swlan0"];
+        p.put_string_vec(&names);
+        p.put_empty_vec();
+        let mut r = p.reader();
+        assert_eq!(r.string(8).as_deref(), Some("wifi"));
+        assert_eq!(r.string_vec(4, 16).unwrap(), ["wlan0", "swlan0"]);
+        assert_eq!(r.string_vec(0, 0).unwrap(), Vec::<String>::new());
+        assert!(!r.is_bad());
+
+        let mut p = HidlParcel::new();
+        let ids = [3, 5, 8];
+        p.put_u32_vec(&ids);
+        let mut r = p.reader();
+        assert_eq!(r.u32_vec(8).unwrap(), [3, 5, 8]);
+        assert!(!r.is_bad());
+    }
+
+    #[test]
+    fn rejects_hidl_string_vector_limits_and_invalid_bool() {
+        let mut p = HidlParcel::new();
+        p.put_string(c"too-long");
+        let mut r = p.reader();
+        assert!(r.string(3).is_none());
+        assert!(r.is_bad());
+
+        let mut p = HidlParcel::new();
+        let names = [c"wlan0"];
+        p.put_string_vec(&names);
+        let mut r = p.reader();
+        assert!(r.string_vec(0, 16).is_none());
+        assert!(r.is_bad());
+
+        let mut p = HidlParcel::new();
+        p.data.push(2);
+        let mut r = p.reader();
+        assert!(!r.bool());
+        assert!(r.is_bad());
     }
 }

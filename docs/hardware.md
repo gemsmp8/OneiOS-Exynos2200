@@ -267,6 +267,21 @@ Design of 2026-11-12 (owner): **no NAT**. Wi-Fi works the way a Treble GSI gets 
 that uses the radio, and it drives the vendor's own Wi-Fi stack. The tap, the private subnet and `oneios-net.sh` are
 the old route; xnuhost runs them only with `wifi=tap`.
 
+### Exynos 2200 Wi-Fi HIDL backend
+
+The Galaxy S22 Exynos branch keeps the existing nl80211 scan path and adds AIDL-first service selection for chip
+control and supplicant joins. If the stable-AIDL services are unavailable, `wifictl chip status` can query HIDL
+`android.hardware.wifi@1.5::IWifi/default`, and the Wi-Fi session can use HIDL supplicant 1.4 through
+`/dev/hwbinder`. HIDL state, disconnect, authentication-timeout and association-rejection callbacks feed the same
+join state machine used by AIDL. The session's existing DHCP lease, route and DNS handling remains in `ikernel`;
+`oneios-net.sh` remains the TAP-mode forwarding/NAT path.
+
+Host-independent protocol and backend-selection tests are part of the runtime suite. They do not establish that the
+SM-S901B can associate or reach the internet. Those physical-device checks remain: HIDL chip and supplicant status,
+open/WPA2/WPA3 association as supported by the AP, callback-reported state, IPv4 DHCP address and gateway, DNS,
+TAP forwarding/NAT where that mode is exercised, and connectivity from iOS 27. No physical-device test is claimed
+by this implementation.
+
 Native iKernel forwards regular lookups to Android's DNS service. A connected service's negative result
 ends the lookup. During takeover the resolver settings published for iOS take priority. A valid negative
 reply from that path also ends the lookup, avoiding a retry through the Android resolver. Host tests and

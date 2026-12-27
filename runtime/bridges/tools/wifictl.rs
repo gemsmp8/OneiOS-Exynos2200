@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! wifictl: the Wi-Fi bridge on the phone without xnuhost or a guest (docs/hardware.md section 3). Run as root (su):
-//!   wifictl status [IFACE]           read only: the interface's address, the supplicant's AIDL service, its station
+//!   wifictl status [IFACE]           read only: the interface's address, the AIDL or HIDL supplicant, its station
 //!                                    interface, its networks' ids, the signal poll. Safe beside One UI.
 //!   wifictl scan [SECONDS [IFACE]]   one nl80211 scan (default 6 s): each network's name, access point, channel
 //!                                    frequency, signal and security. Safe beside One UI (its own scans do the same).
@@ -12,7 +12,7 @@
 //!                                    its network again by itself after it. Not during a session.
 //!   wifictl restore FILE             wlan0's settings back from a session's wifi.state (after a killed xnuhost)
 //!   wifictl chip [start|stop|status]
-//!                                    the Wi-Fi chip's HAL (android.hardware.wifi.IWifi/default), read and changed:
+//!                                    the Wi-Fi chip's AIDL or HIDL 1.5 HAL, read and changed:
 //!                                    status (default: its version, whether the chip runs, its station interfaces),
 //!                                    start (IWifi.start, then wait for wlan0; for a session that starts with One UI's
 //!                                    Wi-Fi off), stop (IWifi.stop: for every user, One UI's switch starts it again).
@@ -41,7 +41,7 @@ use onebridges::proto::wire::Wire;
 use onebridges::wifi::chip;
 use onebridges::wifi::p2p::WONDER_IFNAME;
 use onebridges::wifi::proto::*;
-use onebridges::wifi::supplicant::{security_parse, Supplicant, SUP_SERVICE};
+use onebridges::wifi::supplicant::{security_parse, Supplicant};
 use onebridges::wifi::wonder::{self, WonderParams, WonderResult};
 use onebridges::wifi::{frames, station, wlan};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,7 +118,8 @@ fn status(args: &[String]) -> i32 {
         Ok(st) => {
             let m = st.mac;
             print!(
-                "supplicant: service {SUP_SERVICE} (v{}), station interface {ifname}, address {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, {} network(s):",
+                "supplicant: service {} (v{}), station interface {ifname}, address {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, {} network(s):",
+                s.service_name(),
                 s.version(),
                 m[0],
                 m[1],
@@ -131,10 +132,15 @@ fn status(args: &[String]) -> i32 {
             for id in &st.networks {
                 print!(" {id}");
             }
-            let p = st.poll;
-            print!("\nsignal poll: {}", if p[4] != 0 { "" } else { "none (not joined)\n" });
-            if p[4] != 0 {
-                println!("{} dBm, tx {} Mb/s, rx {} Mb/s, {} MHz", p[1], p[2], p[3], p[4]);
+            if !st.poll_available {
+                println!("\nsignal poll: unavailable on HIDL");
+            } else {
+                let p = st.poll;
+                if p[4] != 0 {
+                    println!("\nsignal poll: {} dBm, tx {} Mb/s, rx {} Mb/s, {} MHz", p[1], p[2], p[3], p[4]);
+                } else {
+                    println!("\nsignal poll: none (not joined)");
+                }
             }
             0
         }

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
-//! The vendor's wpa_supplicant as the Wi-Fi bridge's station (docs/hardware.md section 3): its stable AIDL service
-//! android.hardware.wifi.supplicant.ISupplicant/default, over /dev/binder with [`crate::hal::aidl`]. The S24 Ultra's
-//! image serves the frozen interface version 2 (the hash 5e5c6d9e5565999f73fa7f797f5b94616174745b); the base S25's
-//! serves version 3. Version 3 appended its methods and callbacks after version 2's and moved none of them, so the
-//! codes used here are the same on both. The bridge is its only client in a session, as One UI's framework is otherwise.
+//! The vendor's wpa_supplicant as the Wi-Fi bridge's station (docs/hardware.md section 3): stable AIDL over
+//! `/dev/binder` when present, otherwise the HIDL supplicant over `/dev/hwbinder` (including HIDL 1.4).
+//! The bridge is its only client in a session, as One UI's framework is otherwise. The AIDL protocol client remains
+//! in this file; `supplicant_hidl.rs` translates HIDL calls and callbacks to the same join state machine.
 //!
 //! What it does on the phone, as One UI's framework does: finds the service, takes the station interface of wlan0
 //! (adds it when the supplicant came up with none: it is a lazy service that ends when its client dies and starts on
@@ -14,6 +13,8 @@
 //! C: wifi/supplicant.h, wifi/supplicant.c.
 
 use super::proto::*;
+#[path = "supplicant_hidl.rs"]
+mod hidl_backend;
 use crate::hal::aidl::{self, CallError, Connection, Parcel, Reader};
 use crate::hal::binder::strerror;
 use crate::{br_error, br_info};
@@ -672,9 +673,11 @@ pub struct Status {
     pub mac: [u8; 6],
     pub networks: Vec<i32>,
     pub poll: [i32; 5],
+    /// False for HIDL supplicant versions, which do not expose AIDL getSignalPollResults.
+    pub poll_available: bool,
 }
 
-pub struct Supplicant {
+struct AidlSupplicant {
     conn: Connection,
     shared: Arc<Shared>,
     ifname: String,
@@ -687,17 +690,12 @@ pub struct Supplicant {
     network_id: i32,
 }
 
-impl Supplicant {
+impl AidlSupplicant {
     /// Finds the service (started by init on the first lookup: up to wait_ms), takes the station interface (adds it
     /// when the supplicant has none of that name), registers the callback and removes the networks left in it.
     /// `events` None: a look only (the tool beside One UI): nothing is added, registered or removed. None when any
     /// step fails; the reason is logged.
-    pub fn open(ifname: &str, wait_ms: u32, events: Option<EventFn>) -> Option<Supplicant> {
-        let shared = Arc::new(Shared {
-            state: Mutex::new(JoinState { dead: true, ..Default::default() }),
-            events,
-            quiet: AtomicBool::new(false),
-        });
+    fn open(ifname: &str, wait_ms: u32, shared: Arc<Shared>) -> Option<AidlSupplicant> {
         let (a, b) = (shared.clone(), shared.clone());
         let conn = Connection::open(
             None,
@@ -707,7 +705,7 @@ impl Supplicant {
         .inspect_err(|e| br_error!("wifi: supplicant: the binder device: {}", strerror(e.errno())))
         .ok()?;
         let name: String = if ifname.is_empty() { "wlan0".into() } else { ifname.chars().take(15).collect() };
-        let mut s = Supplicant {
+        let mut s = AidlSupplicant {
             conn,
             shared,
             ifname: name,
@@ -1033,11 +1031,11 @@ impl Supplicant {
                 }
             })
             .unwrap_or_default();
-        Ok(Status { mac, networks, poll })
+        Ok(Status { mac, networks, poll, poll_available: true })
     }
 }
 
-impl Drop for Supplicant {
+impl Drop for AidlSupplicant {
     /// Leaves the network, removes the interface if open added it, and closes the binder (the supplicant drops a
     /// dead client's callback).
     fn drop(&mut self) {
@@ -1058,11 +1056,145 @@ impl Drop for Supplicant {
     }
 }
 
+enum Backend {
+    Aidl(AidlSupplicant),
+    Hidl(hidl_backend::HidlSupplicant),
+}
+
+enum OpenedBackend<A, H> {
+    Aidl(A),
+    Hidl(H),
+}
+
+fn select_backend<A, H>(open_aidl: impl FnOnce() -> Option<A>, open_hidl: impl FnOnce() -> Option<H>) -> Option<OpenedBackend<A, H>> {
+    if let Some(aidl) = open_aidl() {
+        Some(OpenedBackend::Aidl(aidl))
+    } else {
+        open_hidl().map(OpenedBackend::Hidl)
+    }
+}
+
+/// A facade over the registered supplicant transport. Its public contract is shared by the station bridge, the
+/// takeover uplink and `wifictl`; AIDL remains preferred where present and HIDL is selected when it is absent.
+pub struct Supplicant {
+    backend: Backend,
+}
+
+impl Supplicant {
+    /// Finds the service (started by init on the first lookup: up to wait_ms), takes wlan0's station interface,
+    /// registers the callback and removes prior networks for a live session. None when both backends fail.
+    pub fn open(ifname: &str, wait_ms: u32, events: Option<EventFn>) -> Option<Supplicant> {
+        let shared = Arc::new(Shared {
+            state: Mutex::new(JoinState { dead: true, ..Default::default() }),
+            events,
+            quiet: AtomicBool::new(false),
+        });
+        shared.quiet.store(false, Ordering::Relaxed);
+        match select_backend(
+            || AidlSupplicant::open(ifname, wait_ms, shared.clone()),
+            || {
+                // A failed AIDL attempt closes its callback. Re-enable the shared receiver before HIDL registration.
+                shared.quiet.store(false, Ordering::Relaxed);
+                shared.lock().dead = true;
+                hidl_backend::HidlSupplicant::open(ifname, wait_ms, shared)
+            },
+        ) {
+            Some(OpenedBackend::Aidl(aidl)) => {
+                br_info!("wifi: supplicant backend: AIDL");
+                Some(Supplicant { backend: Backend::Aidl(aidl) })
+            }
+            Some(OpenedBackend::Hidl(hidl)) => {
+                br_info!("wifi: supplicant backend: HIDL");
+                Some(Supplicant { backend: Backend::Hidl(hidl) })
+            }
+            None => None,
+        }
+    }
+
+    pub fn version(&self) -> i32 {
+        match &self.backend {
+            Backend::Aidl(s) => s.version(),
+            Backend::Hidl(s) => s.version(),
+        }
+    }
+
+    pub fn service_name(&self) -> &'static str {
+        match &self.backend {
+            Backend::Aidl(_) => SUP_SERVICE,
+            Backend::Hidl(_) => hidl_backend::SUP_SERVICE_HIDL,
+        }
+    }
+
+    pub fn join(&mut self, join: &OwJoin, ies: Option<&[u8]>) -> Result<(), i32> {
+        match &mut self.backend {
+            Backend::Aidl(s) => s.join(join, ies),
+            Backend::Hidl(s) => s.join(join, ies, None),
+        }
+    }
+
+    pub fn join_selected(&mut self, join: &OwJoin, ies: Option<&[u8]>) -> Result<(), i32> {
+        match &mut self.backend {
+            Backend::Aidl(s) => s.join_selected(join, ies),
+            Backend::Hidl(s) => s.join(join, ies, ies.map(|_| join.bssid)),
+        }
+    }
+
+    pub fn leave(&mut self) -> Result<(), i32> {
+        match &mut self.backend {
+            Backend::Aidl(s) => s.leave(),
+            Backend::Hidl(s) => s.leave(),
+        }
+    }
+
+    pub fn release_bssid(&mut self) -> Result<(), i32> {
+        match &mut self.backend {
+            Backend::Aidl(s) => s.release_bssid(),
+            Backend::Hidl(s) => s.release_bssid(),
+        }
+    }
+
+    pub fn try_unpin_and_reselect(&mut self) -> bool {
+        match &mut self.backend {
+            Backend::Aidl(s) => s.try_unpin_and_reselect(),
+            Backend::Hidl(s) => s.try_unpin_and_reselect(),
+        }
+    }
+
+    pub fn frequency(&self) -> u32 {
+        match &self.backend {
+            Backend::Aidl(s) => s.frequency(),
+            Backend::Hidl(s) => s.frequency(),
+        }
+    }
+
+    pub fn status(&self, max: usize) -> Result<Status, i32> {
+        match &self.backend {
+            Backend::Aidl(s) => s.status(max),
+            Backend::Hidl(s) => s.status(max),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hal::aidl::{FlatObject, Object, TYPE_HANDLE};
     use crate::hal::binder::offsets_bytes;
+
+    #[test]
+    fn backend_selection_prefers_aidl_and_falls_back_to_hidl() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hidl_calls = AtomicUsize::new(0);
+        let selected = select_backend(|| Some("aidl"), || {
+            hidl_calls.fetch_add(1, Ordering::Relaxed);
+            Some("hidl")
+        });
+        assert!(matches!(selected, Some(OpenedBackend::Aidl("aidl"))));
+        assert_eq!(hidl_calls.load(Ordering::Relaxed), 0);
+
+        let selected = select_backend(|| None::<&str>, || Some("hidl"));
+        assert!(matches!(selected, Some(OpenedBackend::Hidl("hidl"))));
+    }
 
     fn joining() -> Shared {
         let state = JoinState { joining: true, keyed: true, reached: ST_SCANNING, ..JoinState::default() };

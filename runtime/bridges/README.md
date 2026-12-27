@@ -185,6 +185,7 @@ the read-only commands must leave the log empty). On the S26 Ultra, haptics use 
 
 ```sh
 adb shell su -c '/data/local/tmp/oneios/runtime/bin/wifictl status'    # read only
+adb shell su -c '/data/local/tmp/oneios/runtime/bin/wifictl chip status' # read only: AIDL IWifi or HIDL IWifi 1.5
 adb shell su -c '/data/local/tmp/oneios/runtime/bin/wifictl scan'      # read only (one scan, 6 s)
 adb shell su -c '/data/local/tmp/oneios/runtime/bin/wifictl p2p'       # read only: every radio, Google's Wonder radio, the AirDrop verdicts (docs/hardware.md 4a)
 adb shell su -c '/data/local/tmp/oneios/runtime/bin/wifictl wonder --seconds 30 --freq 5745'   # a Wonder session beside wlan0 (below)
@@ -192,7 +193,10 @@ adb shell su -c '/data/local/tmp/oneios/runtime/bin/wifictl join NAME PASSPHRASE
 adb shell su -c '/data/local/tmp/oneios/runtime/bin/wifictl restore /data/local/tmp/oneios/session/wifi.state'
 ```
 
-`status` and `scan` change nothing and are safe beside One UI and beside a session. A pass, as on the phone on
+`status`, `chip status` and `scan` change nothing and are safe beside One UI and beside a session. Chip and supplicant
+lookups prefer their existing AIDL interfaces, then use HIDL (`IWifi` 1.5 and supplicant 1.4) through
+`/dev/hwbinder` when AIDL is unavailable. HIDL status names its backend and reports signal polling as unavailable;
+association state is reported by the supplicant callbacks. The scan remains nl80211-based. A pass, as on the phone on
 2026-11-12 beside One UI: `wlan0: 8e:f6:ae:01:7e:c9`, `supplicant: service
 android.hardware.wifi.supplicant.ISupplicant/default, station interface wlan0, address 8e:f6:ae:01:7e:c9, 0
 network(s):`, `signal poll: none (not joined)`, `ok`; and for `scan` one line a network (access point, frequency,
