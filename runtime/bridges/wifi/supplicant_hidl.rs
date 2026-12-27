@@ -596,7 +596,7 @@ impl Drop for HidlSupplicant {
 mod tests {
     use super::*;
 
-    fn hidl_reply_payload(p: &HidlParcel<'_>) -> HidlReader<'_> {
+    fn hidl_reply_payload<'a>(p: &'a HidlParcel<'_>) -> HidlReader<'a> {
         p.reader()
     }
 
