@@ -61,7 +61,6 @@ fn framebuffer_width_for_pitch(visible_width: u32, stride_bytes: u32) -> u32 {
     }
 }
 
-
 /// Bound on waiting for the restore/blank KMS fence at wake before committing the waiting frame anyway.
 const BLANK_FENCE_WAIT_MS: i32 = 100;
 
@@ -1809,6 +1808,8 @@ fn receiver_main(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn s22_pitch_padding_widens_only_the_drm_framebuffer() {
         assert_eq!(framebuffer_width_for_pitch(1080, 4352), 1088);
@@ -1817,9 +1818,6 @@ mod tests {
         assert_eq!(framebuffer_width_for_pitch(1080, 4353), 1080);
         assert_eq!(framebuffer_width_for_pitch(1200, 4352), 1200);
     }
-
-    
-    use super::*;
 
     #[test]
     fn scanout_timing_diagnostics_keep_independent_maxima() {
