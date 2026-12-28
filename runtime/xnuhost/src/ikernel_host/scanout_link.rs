@@ -1133,7 +1133,7 @@ impl Connection {
                     let checked = if showing && self.hdr_caps != 0 {
                         match backend.import_buffer(
                             dmabuf.as_raw_fd(),
-                            pkt.width,
+                            framebuffer_width_for_pitch(pkt.width, pkt.stride),
                             pkt.height,
                             pkt.stride,
                             pkt.offset,
