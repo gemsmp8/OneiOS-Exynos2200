@@ -1167,7 +1167,12 @@ impl Connection {
                 }
                 let framebuffer_width = framebuffer_width_for_pitch(pkt.width, pkt.stride);
                 if framebuffer_width != pkt.width {
-                    logi!("ikernel: scanout: padded DRM framebuffer width {} for visible width {} and stride {}", framebuffer_width, pkt.width, pkt.stride);
+                    logi!(
+                        "ikernel: scanout: padded DRM framebuffer width {} for visible width {} and stride {}",
+                        framebuffer_width,
+                        pkt.width,
+                        pkt.stride
+                    );
                 }
                 match backend.import_buffer(
                     dmabuf.as_raw_fd(),
