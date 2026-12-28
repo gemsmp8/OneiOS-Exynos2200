@@ -1,0 +1,134 @@
+name: S22 official graphics integration audit
+
+on:
+  push:
+    branches:
+      - investigation/s22-official-graphics-audit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s22-official-graphics-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Compare upstream display path and host-test it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout S22 fork
+        uses: actions/checkout@v4
+        with:
+          ref: investigation/s22-official-graphics-audit
+          path: fork
+
+      - name: Checkout official OneiOS
+        uses: actions/checkout@v4
+        with:
+          repository: akshaynexus/OneiOS
+          ref: main
+          path: upstream
+
+      - name: Record exact source revisions
+        run: |
+          {
+            echo "fork_repo=gemsmp8/OneiOS-Exynos2200"
+            echo "fork_commit=$(git -C fork rev-parse HEAD)"
+            echo "upstream_repo=akshaynexus/OneiOS"
+            echo "upstream_commit=$(git -C upstream rev-parse HEAD)"
+            echo "device=Samsung Galaxy S22 SM-S901B / Exynos 2200"
+            echo "scope=host-only source comparison and tests; no device access"
+          } | tee audit-revisions.txt
+
+      - name: Compare official display transport sources
+        run: |
+          set -euo pipefail
+          mkdir -p audit
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          roots = {"upstream": pathlib.Path("upstream"), "fork": pathlib.Path("fork")}
+          candidates = [
+              "runtime/display/src/lib.rs",
+              "runtime/display/src/jni.rs",
+              "runtime/display/src/sys.rs",
+              "runtime/display/src/xhd/mod.rs",
+              "runtime/display/src/xhd/buffers.rs",
+              "runtime/display/src/xhd/direct.rs",
+              "runtime/display/src/xhd/protocol.rs",
+              "runtime/display/src/xhd/run.rs",
+              "runtime/display/src/xhd/present.rs",
+              "runtime/display/src/xhd/snapshot.rs",
+              "runtime/display/java/OneiOSDisplay.java",
+          ]
+          rows=[]
+          for rel in candidates:
+              row={"path":rel}
+              for name,root in roots.items():
+                  p=root/rel
+                  if p.is_file():
+                      data=p.read_bytes()
+                      row[name]={"sha256":hashlib.sha256(data).hexdigest(),"bytes":len(data)}
+                  else:
+                      row[name]=None
+              row["identical"] = bool(row["upstream"] and row["fork"] and row["upstream"]["sha256"] == row["fork"]["sha256"])
+              rows.append(row)
+          pathlib.Path("audit/display-source-comparison.json").write_text(json.dumps(rows,indent=2)+"\n")
+          with open("audit/display-source-comparison.md","w") as f:
+              f.write("# Official OneiOS display-source comparison\n\n")
+              f.write("This compares the display transport/presentation boundary only. It does not import the fork renderer or claim physical S22 validation.\n\n")
+              f.write("| File | Upstream | Fork | Result |\n|---|---:|---:|---|\n")
+              for r in rows:
+                  a=r["upstream"]; b=r["fork"]
+                  status="IDENTICAL" if r["identical"] else ("MISSING" if not a or not b else "DIFFERS")
+                  f.write(f"| `{r['path']}` | {'present' if a else 'missing'} | {'present' if b else 'missing'} | {status} |\n")
+          print(pathlib.Path("audit/display-source-comparison.md").read_text())
+          PY
+
+      - name: Record graphics boundary policy
+        run: |
+          set -euo pipefail
+          {
+            echo "# Graphics boundary policy"
+            echo
+            echo "- Official upstream graphics/runtime remains the only approved renderer."
+            echo "- Fork-specific AMDGPU/SGPU renderer, GPU execution backend, Metal/Vulkan implementation, and frame-copy fallback are excluded from this integration."
+            echo "- S22 changes are limited to evidence-backed host/display compatibility at the presentation boundary."
+            echo "- Wi-Fi runtime is not rebuilt or modified by this audit."
+            echo "- No phone commands, DRM master acquisition, modeset, GPU submission, or deployment occur."
+            echo
+            echo "## Candidate S22 display-only files"
+            find fork/runtime/display fork/runtime/xnuhost/src/display -type f -print 2>/dev/null | sort
+          } > audit/policy.txt
+          cat audit/policy.txt
+
+      - name: Host-test upstream display helper
+        run: |
+          set -euo pipefail
+          cd upstream
+          cargo test --locked --manifest-path runtime/display/Cargo.toml 2>&1 | tee ../audit/upstream-display-tests.log
+
+      - name: Host-test fork display helper
+        run: |
+          set -euo pipefail
+          cd fork
+          cargo test --locked --manifest-path runtime/display/Cargo.toml 2>&1 | tee ../audit/fork-display-tests.log
+
+      - name: Host-test fork xnuhost display code
+        run: |
+          set -euo pipefail
+          cd fork
+          cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost display 2>&1 | tee ../audit/fork-xnuhost-display-tests.log
+
+      - name: Publish audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s22-official-graphics-audit
+          path: |
+            audit/
+            audit-revisions.txt
+          if-no-files-found: warn
+          retention-days: 7
