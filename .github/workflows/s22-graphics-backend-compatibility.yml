@@ -1,0 +1,164 @@
+name: S22 graphics backend compatibility audit
+
+on:
+  push:
+    branches:
+      - investigation/s22-official-graphics-audit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s22-graphics-backend-audit
+  cancel-in-progress: false
+
+jobs:
+  backend-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout S22 fork
+        uses: actions/checkout@v4
+        with:
+          ref: investigation/s22-official-graphics-audit
+          path: fork
+
+      - name: Checkout official OneiOS
+        uses: actions/checkout@v4
+        with:
+          repository: akshaynexus/OneiOS
+          ref: main
+          path: upstream
+
+      - name: Record exact revisions
+        run: |
+          mkdir -p report
+          {
+            echo "fork_commit=$(git -C fork rev-parse HEAD)"
+            echo "upstream_commit=$(git -C upstream rev-parse HEAD)"
+            echo "device_target=Samsung SM-S901B / Exynos 2200"
+            echo "scope=read-only source audit and host tests; no device access or deployment"
+          } | tee report/revisions.txt
+
+      - name: Compare GPU, KMS and presentation source
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, difflib
+          roots={"official":pathlib.Path("upstream"),"fork":pathlib.Path("fork")}
+          candidates=[
+            "runtime/xnuhost/src/display.rs",
+            "runtime/xnuhost/src/display/tests.rs",
+            "runtime/xnuhost/src/display/vulkan_blit.rs",
+            "runtime/xnuhost/src/display/oneios_drm_blit.rs",
+            "runtime/xnuhost/src/display/blit_worker.rs",
+            "runtime/xnuhost/src/display/blit_wire.rs",
+            "runtime/xnuhost/src/gpu3d.rs",
+            "runtime/xnuhost/src/gpu3d_kgsl.rs",
+            "runtime/xnuhost/src/gpu3d_kgsl/policy.rs",
+            "runtime/xnuhost/src/gpu3d_kgsl_svm.rs",
+            "runtime/xnuhost/src/virtio_gpu.rs",
+            "runtime/xnuhost/src/virtio_gpu/tests.rs",
+            "runtime/xnuhost/drm2kgsl/Cargo.toml",
+            "runtime/xnuhost/drm2kgsl/build.rs",
+            "runtime/xnuhost/drm2kgsl/src/renderer.rs",
+            "runtime/xnuhost/drm2kgsl/src/ffi.rs",
+            "runtime/xnuhost/drm2kgsl/src/ffi_caps.rs",
+            "runtime/xnuhost/drm2kgsl/oneios_gpu_policy.h",
+            "runtime/xnuhost/drm2kgsl/glue/oneios_glue.c",
+            "runtime/xnuhost/drm2kgsl/glue/oneios_kgsl_layout.c",
+            "runtime/xnuhost/build.rs",
+            "runtime/Cargo.toml",
+            "runtime/gunyah/patches/virglrenderer/virglrenderer-0002-power-constraint-burst.patch",
+            "runtime/gunyah/patches/virglrenderer/virglrenderer-0004-gpu-address-room-by-process.patch",
+            "runtime/gunyah/patches/virglrenderer/virglrenderer-0005-clock-held-between-frames.patch",
+          ]
+          rows=[]
+          out=pathlib.Path("report/source-diffs")
+          out.mkdir(parents=True,exist_ok=True)
+          for rel in candidates:
+            row={"path":rel}
+            texts={}
+            for name,root in roots.items():
+              p=root/rel
+              if p.is_file():
+                data=p.read_bytes()
+                row[name]={"sha256":hashlib.sha256(data).hexdigest(),"bytes":len(data)}
+                try: texts[name]=data.decode()
+                except UnicodeDecodeError: texts[name]=""
+              else: row[name]=None
+            row["identical"]=bool(row["official"] and row["fork"] and row["official"]["sha256"]==row["fork"]["sha256"])
+            if texts.get("official") is not None and texts.get("fork") is not None and not row["identical"]:
+              diff=list(difflib.unified_diff(texts["official"].splitlines(True),texts["fork"].splitlines(True),fromfile="official/"+rel,tofile="fork/"+rel,n=3))
+              safe=rel.replace("/","__")
+              (out/(safe+".diff")).write_text("".join(diff))
+              row["diff_file"]="source-diffs/"+safe+".diff"
+              row["diff_lines"]=len(diff)
+            rows.append(row)
+          pathlib.Path("report/source-comparison.json").write_text(json.dumps(rows,indent=2)+"\n")
+          with open("report/source-comparison.md","w") as f:
+            f.write("# Official vs S22 fork: graphics backend source audit\n\n")
+            f.write("Static comparison only. A source difference is not automatically a defect. This does not prove physical GPU execution or explain the visual corruption by itself.\n\n")
+            f.write("| Source | Official | Fork | Comparison |\n|---|---:|---:|---|\n")
+            for r in rows:
+              status="IDENTICAL" if r["identical"] else ("MISSING IN ONE TREE" if not r["official"] or not r["fork"] else f"DIFFERS ({r.get('diff_lines',0)} diff lines)")
+              f.write(f"| `{r['path']}` | {'present' if r['official'] else 'missing'} | {'present' if r['fork'] else 'missing'} | {status} |\n")
+          print(pathlib.Path("report/source-comparison.md").read_text())
+          PY
+
+      - name: Inventory graphics build gates and renderer selection
+        run: |
+          set -euo pipefail
+          {
+            echo "# Graphics build and renderer selection inventory"
+            echo
+            for root in upstream fork; do
+              echo "## $root"
+              grep -RInE 'drm2kgsl|virglrenderer|gpu3d_kgsl|gpu3d_amdgpu|sgpu::|execution_blocked|gpu=2d|renderer|DRM_FORMAT|fourcc|GBM_BO' "$root/runtime" \
+                --include='Cargo.toml' --include='build.rs' --include='*.rs' --include='*.c' --include='*.h' \
+                --exclude-dir=target --exclude-dir=.git | head -n 500 || true
+              echo
+            done
+          } > report/renderer-build-gates.txt
+          wc -l report/renderer-build-gates.txt
+
+      - name: Verify the known missing renderer dependency
+        run: |
+          {
+            echo "# Renderer dependency check"
+            for root in upstream fork; do
+              echo "## $root"
+              if [ -e "$root/external/virglrenderer/src/drm/drm2kgsl/drm2kgsl_renderer.c" ]; then
+                echo "drm2kgsl_renderer.c: present"
+              else
+                echo "drm2kgsl_renderer.c: absent"
+              fi
+              if [ -e "$root/external/virglrenderer" ]; then
+                echo "external/virglrenderer: present"
+                git -C "$root" submodule status external/virglrenderer 2>&1 || true
+              else
+                echo "external/virglrenderer: absent"
+              fi
+            done
+          } | tee report/renderer-dependency-check.txt
+
+      - name: Run targeted upstream host tests
+        run: |
+          set -o pipefail
+          cd upstream
+          cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost display 2>&1 | tee ../report/upstream-xnuhost-display-tests.log
+
+      - name: Run targeted fork host tests
+        run: |
+          set -o pipefail
+          cd fork
+          cargo test --locked --manifest-path runtime/Cargo.toml -p xnuhost display 2>&1 | tee ../report/fork-xnuhost-display-tests.log
+
+      - name: Publish report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s22-graphics-backend-compatibility-audit
+          path: report/
+          if-no-files-found: warn
+          retention-days: 7
