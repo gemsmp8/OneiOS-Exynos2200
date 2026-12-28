@@ -48,6 +48,20 @@ pub const FLAG_SHOWING: u32 = 1 << 0;
 /// `RELEASED` flag bit 0: one release sync_file fd is attached.
 pub const FLAG_RELEASE_FENCE: u32 = 1 << 0;
 
+/// ADDFB2's framebuffer width must describe the full row pitch, not only the visible pixels.
+/// S22 reports 1080 visible pixels but a 4352-byte row pitch (1088 RGBA pixels).
+/// Keep the packet's visible width unchanged; widen only the imported DRM framebuffer.
+fn framebuffer_width_for_pitch(visible_width: u32, stride_bytes: u32) -> u32 {
+    const BYTES_PER_PIXEL: u32 = 4;
+    let pitch_width = stride_bytes / BYTES_PER_PIXEL;
+    if stride_bytes % BYTES_PER_PIXEL == 0 && pitch_width >= visible_width {
+        pitch_width
+    } else {
+        visible_width
+    }
+}
+
+
 /// Bound on waiting for the restore/blank KMS fence at wake before committing the waiting frame anyway.
 const BLANK_FENCE_WAIT_MS: i32 = 100;
 
@@ -1152,9 +1166,13 @@ impl Connection {
                 if let Some(old) = self.buffers.remove(&pkt.buffer) {
                     self.retire_or_destroy(pkt.buffer, old, backend);
                 }
+                let framebuffer_width = framebuffer_width_for_pitch(pkt.width, pkt.stride);
+                if framebuffer_width != pkt.width {
+                    logi!("ikernel: scanout: padded DRM framebuffer width {} for visible width {} and stride {}", framebuffer_width, pkt.width, pkt.stride);
+                }
                 match backend.import_buffer(
                     dmabuf.as_raw_fd(),
-                    pkt.width,
+                    framebuffer_width,
                     pkt.height,
                     pkt.stride,
                     pkt.offset,
@@ -1791,6 +1809,16 @@ fn receiver_main(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn s22_pitch_padding_widens_only_the_drm_framebuffer() {
+        assert_eq!(framebuffer_width_for_pitch(1080, 4352), 1088);
+        assert_eq!(framebuffer_width_for_pitch(1080, 4320), 1080);
+        assert_eq!(framebuffer_width_for_pitch(1440, 5888), 1472);
+        assert_eq!(framebuffer_width_for_pitch(1080, 4353), 1080);
+        assert_eq!(framebuffer_width_for_pitch(1200, 4352), 1200);
+    }
+
+    
     use super::*;
 
     #[test]
