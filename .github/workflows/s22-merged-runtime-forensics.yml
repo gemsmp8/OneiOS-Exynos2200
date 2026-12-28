@@ -55,8 +55,19 @@ jobs:
             profile=matches[0] if matches else profile
           text=profile.read_text() if profile.exists() else ""
           out=["# S22 profile audit","",f"profile_path={profile}","", "## GPU section"]
-          m=re.search(r"(?ms)^\\[gpu\\]\\s*(.*?)(?=^\\[|\\Z)",text)
-          out.append(m.group(0) if m else "GPU section not found")
+          lines=text.splitlines()
+          section=[]
+          active=False
+          for line in lines:
+            if line.strip() == "[gpu]":
+              active=True
+              section.append(line)
+              continue
+            if active and line.lstrip().startswith("[") and line.rstrip().endswith("]"):
+              break
+            if active:
+              section.append(line)
+          out.append("\n".join(section) if section else "GPU section not found")
           build_files=list(root.rglob("xnu.macho.build.json"))
           if build_files:
             data=json.loads(build_files[0].read_text())
