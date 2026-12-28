@@ -1,0 +1,149 @@
+name: S22 merged runtime forensic checks
+
+on:
+  push:
+    branches:
+      - investigation/s22-official-graphics-audit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s22-merged-runtime-forensics
+  cancel-in-progress: false
+
+jobs:
+  forensic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout exact merged-runtime source revision
+        uses: actions/checkout@v4
+        with:
+          ref: 86cfb3ffcef304afb62a621f613f955f2c26113b
+          path: merged-source
+          submodules: recursive
+
+      - name: Checkout official upstream
+        uses: actions/checkout@v4
+        with:
+          repository: akshaynexus/OneiOS
+          ref: main
+          path: upstream
+          submodules: recursive
+
+      - name: Record source identity
+        run: |
+          mkdir -p report
+          {
+            echo "merged_source_commit=$(git -C merged-source rev-parse HEAD)"
+            echo "upstream_commit=$(git -C upstream rev-parse HEAD)"
+            echo "merged_runtime_archive_commit=86cfb3ffcef304afb62a621f613f955f2c26113b"
+            echo "device=SM-S901B / Exynos 2200"
+            echo "no device access; host-only checks"
+          } | tee report/revisions.txt
+
+      - name: Inspect exact S22 profile and GPU policy
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          root=pathlib.Path("merged-source")
+          profile=root/"runtime"/"lib"/"profiles"/"host-galaxy-s22-exynos-s5e9925.toml"
+          if not profile.exists():
+            matches=list(root.rglob("host-galaxy-s22-exynos-s5e9925.toml"))
+            profile=matches[0] if matches else profile
+          text=profile.read_text() if profile.exists() else ""
+          out=["# S22 profile audit","",f"profile_path={profile}","", "## GPU section"]
+          m=re.search(r"(?ms)^\\[gpu\\]\\s*(.*?)(?=^\\[|\\Z)",text)
+          out.append(m.group(0) if m else "GPU section not found")
+          build_files=list(root.rglob("xnu.macho.build.json"))
+          if build_files:
+            data=json.loads(build_files[0].read_text())
+            out += ["","## Kernel build GPU configuration",f"build_record={build_files[0]}"]
+            for k,v in data.get("config",{}).items():
+              if any(x in k.lower() for x in ("gpu","adreno","metal","drm","kgsl")):
+                out.append(f"{k}={v}")
+          (pathlib.Path("report")/"s22-gpu-policy.md").write_text("\\n".join(out)+"\\n")
+          print("\\n".join(out))
+          PY
+
+      - name: Compare exact display and scanout sources with upstream
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, difflib
+          roots={"merged":pathlib.Path("merged-source"),"upstream":pathlib.Path("upstream")}
+          paths=[
+            "runtime/xnuhost/src/display.rs",
+            "runtime/xnuhost/src/display/tests.rs",
+            "runtime/xnuhost/src/ikernel_host/scanout_link.rs",
+            "runtime/xnuhost/src/ikernel_host/panel.rs",
+            "runtime/xnuhost/src/ikernel_host/run.rs",
+            "runtime/xnuhost/src/virtio_gpu.rs",
+            "runtime/xnuhost/src/gpu3d.rs",
+            "runtime/xnuhost/src/gpu3d_amdgpu.rs",
+            "runtime/xnuhost/src/gpu3d_kgsl.rs",
+          ]
+          rows=[]
+          for rel in paths:
+            row={"path":rel}
+            contents={}
+            for name,base in roots.items():
+              p=base/rel
+              if p.is_file():
+                b=p.read_bytes(); contents[name]=b
+                row[name]={"sha256":hashlib.sha256(b).hexdigest(),"bytes":len(b)}
+              else: row[name]=None
+            row["identical"]=bool(row.get("merged") and row.get("upstream") and row["merged"]["sha256"]==row["upstream"]["sha256"])
+            if len(contents)==2 and not row["identical"]:
+              try:
+                a=contents["upstream"].decode().splitlines(True); b=contents["merged"].decode().splitlines(True)
+                diff=list(difflib.unified_diff(a,b,fromfile="upstream/"+rel,tofile="merged/"+rel,n=4))
+                dest=pathlib.Path("report/diffs")/(rel.replace("/","__")+".diff")
+                dest.parent.mkdir(parents=True,exist_ok=True); dest.write_text("".join(diff))
+                row["diff_file"]=str(dest); row["diff_lines"]=len(diff)
+              except UnicodeDecodeError: pass
+            rows.append(row)
+          pathlib.Path("report/display-source-comparison.json").write_text(json.dumps(rows,indent=2)+"\\n")
+          with open("report/display-source-comparison.md","w") as f:
+            f.write("# Merged runtime source vs official upstream\\n\\n")
+            f.write("| File | Merged | Upstream | Result |\\n|---|---:|---:|---|\\n")
+            for r in rows:
+              status="IDENTICAL" if r.get("identical") else ("MISSING" if not r.get("merged") or not r.get("upstream") else f"DIFFERS ({r.get('diff_lines','?')} diff lines)")
+              f.write(f"| \\x60{r['path']}\\x60 | {'present' if r.get('merged') else 'missing'} | {'present' if r.get('upstream') else 'missing'} | {status} |\\n")
+          print(pathlib.Path("report/display-source-comparison.md").read_text())
+          PY
+
+      - name: Check renderer submodules and required source presence
+        run: |
+          {
+            echo "# Renderer dependency status"
+            for root in merged-source upstream; do
+              echo "## $root"
+              git -C "$root" submodule status || true
+              if [ -f "$root/external/virglrenderer/src/drm/drm2kgsl/drm2kgsl_renderer.c" ]; then
+                echo "drm2kgsl_renderer.c=present"
+              else
+                echo "drm2kgsl_renderer.c=missing"
+              fi
+            done
+          } | tee report/renderer-dependencies.txt
+
+      - name: Run scanout-link host tests at merged source revision
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path merged-source/runtime/Cargo.toml -p xnuhost scanout_link -- --nocapture 2>&1 | tee report/merged-scanout-link-tests.log
+
+      - name: Run display host tests at merged source revision
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path merged-source/runtime/Cargo.toml -p xnuhost display -- --nocapture 2>&1 | tee report/merged-display-tests.log
+
+      - name: Upload forensic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s22-merged-runtime-forensics
+          path: report/
+          if-no-files-found: warn
+          retention-days: 14
