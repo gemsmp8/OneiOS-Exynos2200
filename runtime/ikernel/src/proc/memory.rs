@@ -280,11 +280,8 @@ fn priority_list(pid: i32, addr: u64, len: u64) -> Sys {
             }
             vec![priority_entry(&*p, limit)]
         } else {
-            let mut rows: Vec<_> = (&(*t).procs)
-                .iter()
-                .filter(|p| p.used && !p.exited)
-                .map(|p| priority_entry(p, limit))
-                .collect();
+            let mut rows: Vec<_> =
+                (&(*t).procs).iter().filter(|p| p.used && !p.exited).map(|p| priority_entry(p, limit)).collect();
             rows.sort_unstable_by_key(|r| i32::from_ne_bytes(r[4..8].try_into().unwrap()));
             rows
         }

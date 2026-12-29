@@ -56,6 +56,12 @@ Run the iKernel unit tests and official host tests separately. Record the
 generated package manifest and SHA-256 from the actual output before release.
 No runtime package or physical validation is implied by this source change.
 
+CI run 52505254964 compiled iKernel and passed the new query test. The iKernel
+suite had one failure in the unrelated baseband startup handshake test; its
+baseline status is unknown. The guest build could not locate an iPhoneOS SDK
+on the runner. Configure the official build's `ONEIOS_IOS_SDK_URL` and matching
+digest, or use its documented macOS runner. A complete package remains pending.
+
 Before any authorized deployment, verify package integrity and matching GPU
 components. On a separately authorized S22 session, check GPU backend selection,
 Metal device initialization, first display flip, absence of unintended software
