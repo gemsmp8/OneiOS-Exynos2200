@@ -459,18 +459,6 @@ const NONE: &[&str] = &[];
 // Match strings: the model prefixes and codenames are the phone gates' (scripts/port/verify-host.sh, docs/a56-oneos-fork.md);
 // A SoC or platform is a fallback only when the Android phone identity is incomplete.
 static TABLE: [HostDevice; 28] = [
-    // Experimental hosted profile. Xclipse 920 is not an Adreno or A56 GPU.
-    HostDevice {
-        name: "galaxy-s22-exynos",
-        label: "Galaxy S22 Exynos (SM-S901B, s5e9925)",
-        models: &["SM-S901B"],
-        devices: &["r0s"],
-        socs: &["s5e9925"],
-        platforms: &["s5e9925", "universal9925"],
-        config: &["session-mode=hosted"],
-        env: NONE,
-        takeover: false,
-    },
     // The home device. [F] SM-S928*, e3q, SM8650 (verify-host.sh, the OneOS fork's gate); platform pineapple [F] (the
     // stock device tree, qcom/pineapple-v2.dts, docs/hardware.md). Defaults: pen=auto, encoder=auto (below).
     // The model prefix takes every S24 Ultra model number (docs/hardware.md 7h, "The S24 Ultra's models"; the record
@@ -1336,6 +1324,18 @@ static TABLE: [HostDevice; 28] = [
             "hw-backend-fallback=1",
         ],
         env: &["ONEIOS_CPU_FAST_FIRST=1", "ONEIOS_SCANOUT_FB_WIDTH_FROM_PITCH=1", "ONEIOS_PROACTIVE_RECLAIM=1"],
+        takeover: false,
+    },
+    // Experimental hosted profile. Xclipse 920 is not an Adreno or A56 GPU.
+    HostDevice {
+        name: "galaxy-s22-exynos",
+        label: "Galaxy S22 Exynos (SM-S901B, s5e9925)",
+        models: &["SM-S901B"],
+        devices: &["r0s"],
+        socs: &["s5e9925"],
+        platforms: &["s5e9925", "universal9925"],
+        config: &["session-mode=hosted"],
+        env: NONE,
         takeover: false,
     },
     // Google Pixel 6 Pro (raven, Tensor gs101, Mali-G78). [F] read on the phone 2026-12-17. The OneOS app matches a row by model and SoC.
