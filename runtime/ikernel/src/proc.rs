@@ -2850,6 +2850,12 @@ pub fn poll_children() -> bool {
                 (take_task(p), pid, path_copy, (*p).kill_request, Wakes::of(p, self_ptr()))
             };
             if code == libc::CLD_KILLED && st == libc::SIGKILL && request.sender != 0 {
+                if request.namespace == 1 && std::env::var_os("ONEIOS_MEMSTATUS_DIAGNOSTICS").is_some() {
+                    eprintln!(
+                        "jetsam: target={} sender={} namespace={} code={}",
+                        pid, request.sender, request.namespace, request.code
+                    );
+                }
                 // The pressure path already logged the victim and available memory.
                 if request.sender > 0 {
                     logf!(
@@ -5267,6 +5273,41 @@ pub(crate) mod tests {
         victims.push(Victim { busy: true, ..victim(11, 0, 0) });
         order_victims(&mut victims);
         assert_eq!(victims.iter().map(|v| v.slot).collect::<Vec<_>>(), [3, 4, 5, 6, 7, 8, 9, 10, 2, 0, 11, 1]);
+    }
+
+    #[test]
+    fn priority_list_copies_entries_and_checks_caller_and_buffers() {
+        let _guard = shm::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        shm::init();
+        init_first(27);
+        let page = vm::test_guest_page();
+        let request = |pid, addr, size| {
+            let mut ctx = Ctx { uc: null_mut(), th: null_mut() };
+            crate::bsd::bsd(&mut ctx, crate::gen::B_memorystatus_control, &[1, pid, 0, addr, size])
+        };
+        unsafe {
+            assert_eq!(request(27, 0, 0), Sys::ok(24));
+            assert_eq!(request(27, page, 23), Sys::fail(d::EINVAL_));
+            assert_eq!(request(27, u64::MAX, 24), Sys::fail(d::EFAULT_));
+            assert_eq!(request(28, page, 24), Sys::fail(d::ESRCH_));
+            assert_eq!(request(27, page + 1, 24), Sys::ok(24));
+            assert_eq!(((page + 1) as *const i32).read_unaligned(), 27);
+            assert_eq!(request(0, 0, 0), Sys::ok(24));
+            assert_eq!(request(0, page, 24), Sys::ok(24));
+            assert_eq!((page as *const i32).read_unaligned(), 27);
+            let mut ctx = Ctx { uc: null_mut(), th: null_mut() };
+            (page as *mut i32).write_unaligned(30);
+            assert_eq!(
+                crate::bsd::bsd(&mut ctx, crate::gen::B_memorystatus_control, &[2, 27, 0, page, 16]),
+                Sys::ok(0)
+            );
+            assert_eq!(request(27, page, 24), Sys::ok(24));
+            assert_eq!(((page + 4) as *const i32).read_unaligned(), 30);
+            let p = self_ptr();
+            (*p).cred.euid = 501;
+            (*p).memorystatus_entitled = false;
+            assert_eq!(request(27, page, 24), Sys::fail(d::EPERM_));
+        }
     }
 
     #[test]
