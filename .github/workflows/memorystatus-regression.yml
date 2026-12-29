@@ -15,8 +15,10 @@ jobs:
           rustup default stable
           cargo fmt --version || rustup component add rustfmt
           cargo fmt --manifest-path runtime/ikernel/Cargo.toml --all --check
-          prlimit --nofile=1024:1024 -- cargo test --locked --manifest-path runtime/ikernel/Cargo.toml -- --test-threads=8
+          ulimit -n 65536
+          cargo test --locked --manifest-path runtime/ikernel/Cargo.toml -- --test-threads=8
       - name: Android ARM64
+        if: always()
         shell: bash
         run: |
           set -euo pipefail
