@@ -1,0 +1,128 @@
+name: Phase 4 official macOS build
+on:
+  push:
+    branches: [build/phase4-official-24b156]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 66834f2ff7abe10732f959186f5c9c995d6247cf
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify Apple toolchain and fingerprint SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sw_vers
+          df -h .
+          selected=''
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            version=$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version | head -1)
+            echo "$app: $version"
+            if [ "$version" = 'Xcode 27.2' ]; then selected="$app"; break; fi
+          done
+          if [ -z "$selected" ]; then
+            echo 'Pinned Xcode 27.2 is not installed on this runner'; exit 1
+          fi
+          codesign --verify --strict -R 'anchor apple' "$selected"
+          export DEVELOPER_DIR="$selected/Contents/Developer"
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "XCODE_APP=$selected" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          echo "SDK path: $sdk"
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-build-version
+          mkdir -p "$RUNNER_TEMP/provenance"
+          xcodebuild -version > "$RUNNER_TEMP/provenance/xcode.txt"
+          xcrun --sdk iphoneos --show-sdk-build-version > "$RUNNER_TEMP/provenance/sdk-build.txt"
+          git rev-parse HEAD > "$RUNNER_TEMP/provenance/source-commit.txt"
+          git fetch --depth 1 https://github.com/akshaynexus/OneiOS.git 5c8d538f1271a61dc811ff86ccebe4a6e8e42e1b
+          git diff --name-only FETCH_HEAD HEAD | tee "$RUNNER_TEMP/provenance/source-diff.txt"
+          python3 - "$RUNNER_TEMP/provenance/source-diff.txt" <<'PY'
+          import sys
+          allowed = {'runtime/ikernel/src/bsd_misc.rs', 'runtime/ikernel/src/proc/memory.rs',
+                     'runtime/bridges/hw/host_device.rs', 'runtime/bridges/hw/test_hw_backend.rs',
+                     'profiles/host-galaxy-s22-exynos-s5e9925.toml', 'docs/s22-official-integration.md'}
+          actual = set(open(sys.argv[1]).read().splitlines())
+          if actual != allowed: raise SystemExit('Unexpected source differences: ' + repr(actual ^ allowed))
+          PY
+          cat > "$RUNNER_TEMP/sdk-hash.py" <<'PY'
+          import hashlib, os, sys
+          root = sys.argv[1]
+          digest = hashlib.sha256()
+          for base, dirs, files in os.walk(root, followlinks=False):
+              dirs.sort(); files.sort()
+              links = [d for d in dirs if os.path.islink(os.path.join(base, d))]
+              dirs[:] = [d for d in dirs if d not in links]
+              for name in sorted(files + links):
+                  path = os.path.join(base, name)
+                  rel = os.path.relpath(path, root).encode()
+                  if os.path.islink(path):
+                      kind, value = b'L', hashlib.sha256(os.readlink(path).encode()).digest()
+                  else:
+                      h = hashlib.sha256()
+                      with open(path, 'rb') as f:
+                          for chunk in iter(lambda: f.read(1024 * 1024), b''): h.update(chunk)
+                      kind, value = b'F', h.digest()
+                  digest.update(kind + len(rel).to_bytes(4, 'big') + rel + value)
+          print(digest.hexdigest())
+          PY
+          python3 "$RUNNER_TEMP/sdk-hash.py" "$sdk" | tee "$RUNNER_TEMP/provenance/sdk-tree.sha256"
+      - name: Build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install cmake ninja unifdef llvm meson glslang spirv-tools bison flex pkg-config zstd tmux autoconf automake libtool
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy,rust-src
+          rustup default stable
+          rustup target add aarch64-linux-android aarch64-unknown-none
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install PyYAML mako
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}
+          if [ ! -f "$sdk/ndk/28.2.13676358/source.properties" ]; then
+            manager=$(find "$sdk/cmdline-tools" -name sdkmanager -type f -print 2>/dev/null | sort | tail -1 || true)
+            [ -x "$manager" ] || { echo 'Android sdkmanager unavailable'; exit 1; }
+            "$manager" --sdk_root="$sdk" 'ndk;28.2.13676358'
+          fi
+          echo "ANDROID_NDK_ROOT=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Run official build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
+          tools/oneios-tool/target/release/oneios-tool build all --profile 24B156 --with-ikernel
+      - name: Verify package and SDK identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          python3 "$RUNNER_TEMP/sdk-hash.py" "$sdk" > "$RUNNER_TEMP/sdk-after.sha256"
+          cmp "$RUNNER_TEMP/provenance/sdk-tree.sha256" "$RUNNER_TEMP/sdk-after.sha256"
+          cd out/release
+          archive=oneios-runtime-0.0.0-dev-arm64.tar.zst
+          shasum -a 256 -c "$archive.sha256"
+          zstd -dc "$archive" | tar -xOf - runtime.json > "$RUNNER_TEMP/provenance/runtime.json"
+          shasum -a 256 "$archive" > "$RUNNER_TEMP/provenance/runtime-archive.sha256"
+          jq -e --arg c "$(git rev-parse HEAD)" '.git.commit == $c and .git.dirty == false and .placeholder == false and any(.metals[]; .target == "iPhone18,2 24B156")' "$RUNNER_TEMP/provenance/runtime.json"
+      - name: Upload runtime only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: official-runtime-24B156
+          if-no-files-found: error
+          path: |
+            out/release/oneios-runtime-0.0.0-dev-arm64.tar.zst
+            out/release/oneios-runtime-0.0.0-dev-arm64.tar.zst.sha256
+            out/release/*.runtime.json
+            ${{ runner.temp }}/provenance/
+
