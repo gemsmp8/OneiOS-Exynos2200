@@ -458,7 +458,19 @@ const NONE: &[&str] = &[];
 //     here. Marks as in docs/s25.md: [F] read from the source named, [I] inferred, [U] unknown until a phone shows it.
 // Match strings: the model prefixes and codenames are the phone gates' (scripts/port/verify-host.sh, docs/a56-oneos-fork.md);
 // A SoC or platform is a fallback only when the Android phone identity is incomplete.
-static TABLE: [HostDevice; 27] = [
+static TABLE: [HostDevice; 28] = [
+    // Experimental hosted profile. Xclipse 920 is not an Adreno or A56 GPU.
+    HostDevice {
+        name: "galaxy-s22-exynos",
+        label: "Galaxy S22 Exynos (SM-S901B, s5e9925)",
+        models: &["SM-S901B"],
+        devices: &["r0s"],
+        socs: &["s5e9925"],
+        platforms: &["s5e9925", "universal9925"],
+        config: &["session-mode=hosted"],
+        env: NONE,
+        takeover: false,
+    },
     // The home device. [F] SM-S928*, e3q, SM8650 (verify-host.sh, the OneOS fork's gate); platform pineapple [F] (the
     // stock device tree, qcom/pineapple-v2.dts, docs/hardware.md). Defaults: pen=auto, encoder=auto (below).
     // The model prefix takes every S24 Ultra model number (docs/hardware.md 7h, "The S24 Ultra's models"; the record
@@ -1529,7 +1541,8 @@ pub fn host_match(f: &HostFacts) -> Option<(&'static HostDevice, String)> {
     // The S24 Exynos defaults likewise need SM-S921B + e1s + s5e9945 together: the S24 FE (SM-S721B, r12s) and the
     // S25 FE (SM-S731B, r13s) are the same Exynos 2400.
     if let Some(e) = TABLE.iter().find(|e| {
-        e.name == "galaxy-s24-exynos"
+        matches!(e.name, "galaxy-s24-exynos" | "galaxy-s22-exynos")
+            && (e.name != "galaxy-s22-exynos" || any_case(e.platforms, &f.platform))
             && any_case(e.models, &f.model)
             && any_case(e.devices, &f.device)
             && any_case(e.socs, &f.soc_model)
@@ -1557,6 +1570,7 @@ pub fn host_match(f: &HostFacts) -> Option<(&'static HostDevice, String)> {
                     | "galaxy-a35"
                     | "galaxy-s25-fe"
                     | "galaxy-s24-exynos"
+                    | "galaxy-s22-exynos"
                     | "redmagic-11-pro-plus"
             )
         })
