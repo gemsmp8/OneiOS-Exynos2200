@@ -928,8 +928,14 @@ pub fn misc_call(c: &mut Ctx, n: c_int, a: &[u64], out: &mut Sys) -> bool {
         B_memorystatus_control if matches!(a[0] as u32, 1 | 2 | 14..=17 | 100) => {
             let result = proc::memorystatus_control(a[0] as u32, a[1] as i32, a[2] as u32, a[3], a[4]);
             if a[0] == 1 && std::env::var_os("ONEIOS_MEMSTATUS_DIAGNOSTICS").is_some() {
-                eprintln!("memstatus: caller={} cmd=1 target={} size={} result={} errno={}",
-                    proc::self_pid(), a[1] as i32, a[4], result.v0, result.err);
+                eprintln!(
+                    "memstatus: caller={} cmd=1 target={} size={} result={} errno={}",
+                    proc::self_pid(),
+                    a[1] as i32,
+                    a[4],
+                    result.v0,
+                    result.err
+                );
             }
             result
         }

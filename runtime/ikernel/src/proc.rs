@@ -2851,8 +2851,10 @@ pub fn poll_children() -> bool {
             };
             if code == libc::CLD_KILLED && st == libc::SIGKILL && request.sender != 0 {
                 if request.namespace == 1 && std::env::var_os("ONEIOS_MEMSTATUS_DIAGNOSTICS").is_some() {
-                    eprintln!("jetsam: target={} sender={} namespace={} code={}",
-                        pid, request.sender, request.namespace, request.code);
+                    eprintln!(
+                        "jetsam: target={} sender={} namespace={} code={}",
+                        pid, request.sender, request.namespace, request.code
+                    );
                 }
                 // The pressure path already logged the victim and available memory.
                 if request.sender > 0 {
@@ -5295,8 +5297,10 @@ pub(crate) mod tests {
             assert_eq!((page as *const i32).read_unaligned(), 27);
             let mut ctx = Ctx { uc: null_mut(), th: null_mut() };
             (page as *mut i32).write_unaligned(30);
-            assert_eq!(crate::bsd::bsd(&mut ctx, crate::gen::B_memorystatus_control,
-                &[2, 27, 0, page, 16]), Sys::ok(0));
+            assert_eq!(
+                crate::bsd::bsd(&mut ctx, crate::gen::B_memorystatus_control, &[2, 27, 0, page, 16]),
+                Sys::ok(0)
+            );
             assert_eq!(request(27, page, 24), Sys::ok(24));
             assert_eq!(((page + 4) as *const i32).read_unaligned(), 30);
             let p = self_ptr();
