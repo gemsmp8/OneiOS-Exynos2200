@@ -219,6 +219,62 @@ fn cookie(blob: &[u8], off: usize) -> u64 {
     u64::from_ne_bytes(blob[off..off + 8].try_into().unwrap())
 }
 
+// XNU memorystatus_priority_entry_t: pid, priority, user_data, limit, state.
+// Serialize explicitly so no Rust padding crosses the guest boundary.
+const PRIORITY_ENTRY_SIZE: usize = 24;
+
+fn priority_entry(p: &Proc, limit: i32) -> [u8; PRIORITY_ENTRY_SIZE] {
+    let s = p.memstat;
+    let d = p.dirty;
+    let mut state = 0u32;
+    if d.flags & TRACKED != 0 { state |= 0x008; }
+    if d.flags & IDLE_EXIT != 0 { state |= 0x010; }
+    if d.dirty() { state |= 0x020; }
+    if s.assertion != 0 { state |= 0x040; }
+    let priority = if s.assigned { i32::from(s.effective) } else { 180 };
+    if d.dirty() || (d.flags & TRACKED != 0 && d.flags & IDLE_EXIT != 0 && priority > 0) {
+        state |= 0x080;
+    }
+    state |= match s.relaunch { 1 => 0x100, 2 => 0x200, 3 => 0x400, _ => 0 };
+    let mut entry = [0u8; PRIORITY_ENTRY_SIZE];
+    entry[0..4].copy_from_slice(&p.pid.to_ne_bytes());
+    entry[4..8].copy_from_slice(&priority.to_ne_bytes());
+    entry[8..16].copy_from_slice(&s.user_data.to_ne_bytes());
+    entry[16..20].copy_from_slice(&limit.to_ne_bytes());
+    entry[20..24].copy_from_slice(&state.to_ne_bytes());
+    entry
+}
+
+fn priority_list(pid: i32, addr: u64, len: u64) -> Sys {
+    if len > 65536 { return Sys::fail(d::EINVAL_); }
+    // The guest may query the size without a buffer, including for a single PID.
+    if pid != 0 && addr == 0 { return Sys::ok(PRIORITY_ENTRY_SIZE as u64); }
+    if pid != 0 && len != PRIORITY_ENTRY_SIZE as u64 { return Sys::fail(d::EINVAL_); }
+    let t = table_ptr();
+    let limit = crate::mig::default_task_limit_mb() as i32;
+    let entries = unsafe {
+        let _hold = shm::Hold::new(&(*t).lock);
+        if pid != 0 {
+            let p = by_pid(t, pid);
+            if p.is_null() || (*p).exited { return Sys::fail(d::ESRCH_); }
+            vec![priority_entry(&*p, limit)]
+        } else {
+            let mut rows: Vec<_> = (*t).procs.iter().filter(|p| p.used && !p.exited)
+                .map(|p| priority_entry(p, limit)).collect();
+            rows.sort_unstable_by_key(|r| i32::from_ne_bytes(r[4..8].try_into().unwrap()));
+            rows
+        }
+    };
+    let size = entries.len() * PRIORITY_ENTRY_SIZE;
+    if addr == 0 { return Sys::ok(size as u64); }
+    if len < size as u64 { return Sys::fail(d::EINVAL_); }
+    let bytes = entries.as_flattened();
+    if !bytes.is_empty() && !trap::copy_out(addr, bytes.as_ptr().cast(), bytes.len()) {
+        return Sys::fail(d::EFAULT_);
+    }
+    Sys::ok(size as u64)
+}
+
 pub(crate) fn control(cmd: u32, pid: i32, flags: u32, addr: u64, len: u64) -> Sys {
     let t = table_ptr();
     // SAFETY: inspect the caller under the process lock, copy guest buffers outside it.
@@ -228,6 +284,7 @@ pub(crate) fn control(cmd: u32, pid: i32, flags: u32, addr: u64, len: u64) -> Sy
             return Sys::fail(d::EPERM_);
         }
     }
+    if cmd == 1 { return priority_list(pid, addr, len); }
     let mut single = [0; 16];
     let mut group = Vec::new();
     if cmd == 100 {
@@ -432,6 +489,36 @@ pub(super) fn reap_idle(now: i64) {
             if count == 2 {
                 break;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod priority_query_tests {
+    use super::*;
+
+    #[test]
+    fn single_pid_query_copies_legacy_entry_and_checks_errors() {
+        let _guard = shm::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        shm::init();
+        init_first(27);
+        let page = vm::test_guest_page();
+        unsafe {
+            let p = self_ptr();
+            (*p).memstat.priority(30, 0x1234, false, (*p).dirty, 1).unwrap();
+            assert_eq!(control(1, 27, 0, 0, 0), Sys::ok(24));
+            assert_eq!(control(1, 27, 0, page + 1, 24), Sys::ok(24));
+            let bytes = core::slice::from_raw_parts((page + 1) as *const u8, 24);
+            assert_eq!(i32_at(bytes, 0), 27);
+            assert_eq!(i32_at(bytes, 4), 30);
+            assert_eq!(cookie(bytes, 8), 0x1234);
+            assert!(i32_at(bytes, 16) > 0);
+            assert_eq!(control(1, 27, 0, page, 23), Sys::fail(d::EINVAL_));
+            assert_eq!(control(1, 28, 0, page, 24), Sys::fail(d::ESRCH_));
+            assert_eq!(control(1, 27, 0, u64::MAX, 24), Sys::fail(d::EFAULT_));
+            (*p).cred.euid = 501;
+            assert_eq!(control(1, 27, 0, page, 24), Sys::fail(d::EPERM_));
+            libc::munmap(page as *mut c_void, vm::kPage as usize);
         }
     }
 }
