@@ -202,8 +202,12 @@ fn host_device() {
     assert!(std::ptr::eq(host_find("GALAXY-S23").unwrap(), &t[11]) && host_find("pixel").is_none());
     assert_eq!(
         host_names(),
-        "galaxy-s24-ultra, galaxy-s25-ultra, galaxy-s25, galaxy-s25-plus, galaxy-s26-ultra, galaxy-s26, galaxy-s26-exynos, galaxy-a56, galaxy-a55, xiaomi-mi-a3, galaxy-flip6, galaxy-s23, galaxy-s22-plus, galaxy-s22, galaxy-s22-ultra, galaxy-a35, galaxy-s23-plus, galaxy-s23-ultra, galaxy-flip5, galaxy-flip7, galaxy-fold5, galaxy-fold6, galaxy-fold7, galaxy-s25-fe, galaxy-s24-exynos, pixel-6-pro, redmagic-11-pro-plus"
+        "galaxy-s24-ultra, galaxy-s25-ultra, galaxy-s25, galaxy-s25-plus, galaxy-s26-ultra, galaxy-s26, galaxy-s26-exynos, galaxy-a56, galaxy-a55, xiaomi-mi-a3, galaxy-flip6, galaxy-s23, galaxy-s22-plus, galaxy-s22, galaxy-s22-ultra, galaxy-a35, galaxy-s23-plus, galaxy-s23-ultra, galaxy-flip5, galaxy-flip7, galaxy-fold5, galaxy-fold6, galaxy-fold7, galaxy-s25-fe, galaxy-s24-exynos, galaxy-s22-exynos, pixel-6-pro, redmagic-11-pro-plus"
     );
+    let s22 = phone(&tmp, "s22-exynos", "SM-S901B", "r0s", "s5e9925", "s5e9925", "Samsung");
+    assert_eq!(detect(&s22, &empty).0, "galaxy-s22-exynos");
+    let wrong = phone(&tmp, "s22-wrong-soc", "SM-S901B", "r0s", "s5e9925", "SM8450", "QTI");
+    assert_ne!(detect(&wrong, &empty).0, "galaxy-s22-exynos");
     for (model, dev, soc, want) in [
         ("SM-S916B", "dm2q", "SM8550", "galaxy-s23-plus"),
         ("SM-S918B", "dm3q", "SM8550", "galaxy-s23-ultra"),

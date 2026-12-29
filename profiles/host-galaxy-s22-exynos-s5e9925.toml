@@ -1,0 +1,17 @@
+# Host identity record. Runtime settings are in runtime/bridges/hw/host_device.rs.
+# No GPU or takeover default is asserted for this device.
+[host]
+name = "galaxy-s22-exynos"
+label = "Galaxy S22 Exynos (SM-S901B, s5e9925)"
+models = ["SM-S901B"]
+devices = ["r0s"]
+socs = ["s5e9925"]
+platforms = ["s5e9925", "universal9925"]
+takeover = false
+
+[panel]
+fallback = "1080x2340@120"
+
+[gpu]
+chip_name = "Xclipse 920"
+backend = "unverified"
